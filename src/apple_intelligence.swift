@@ -41,39 +41,130 @@ private let refusalMarker = "refused:"
 
 #if canImport(FoundationModels)
 @available(macOS 26.0, *)
-@Generable
-private struct GeneratedNotes {
-    @Guide(description: "A short, specific meeting title of at most eight words, without dates or the word meeting")
+private struct GeneratedNotes: Generable {
     let title: String
-    @Guide(description: "At most two short sentences on what the meeting covered and concluded")
     let summary: String
+
+    static var generationSchema: GenerationSchema {
+        GenerationSchema(
+            type: Self.self,
+            properties: [
+                GenerationSchema.Property(
+                    name: "title",
+                    description: "A short, specific meeting title of at most eight words, without dates or the word meeting",
+                    type: String.self
+                ),
+                GenerationSchema.Property(
+                    name: "summary",
+                    description: "At most two short sentences on what the meeting covered and concluded",
+                    type: String.self
+                ),
+            ]
+        )
+    }
+
+    init(_ content: GeneratedContent) throws {
+        self.title = try content.value(String.self, forProperty: "title")
+        self.summary = try content.value(String.self, forProperty: "summary")
+    }
+
+    var generatedContent: GeneratedContent {
+        GeneratedContent(properties: ["title": title, "summary": summary])
+    }
 }
 
 @available(macOS 26.0, *)
-@Generable
-private struct GeneratedTitle {
-    @Guide(description: "A short, specific meeting title of at most eight words, without dates or the word meeting")
+private struct GeneratedTitle: Generable {
     let title: String
+
+    static var generationSchema: GenerationSchema {
+        GenerationSchema(
+            type: Self.self,
+            properties: [
+                GenerationSchema.Property(
+                    name: "title",
+                    description: "A short, specific meeting title of at most eight words, without dates or the word meeting",
+                    type: String.self
+                ),
+            ]
+        )
+    }
+
+    init(_ content: GeneratedContent) throws {
+        self.title = try content.value(String.self, forProperty: "title")
+    }
+
+    var generatedContent: GeneratedContent {
+        GeneratedContent(properties: ["title": title])
+    }
 }
 
 /// Field order is generation order: the new lines are named on their own
 /// before the model compares them with the current chapter.
 @available(macOS 26.0, *)
-@Generable
-private struct GeneratedChapter {
-    @Guide(description: "A short name of two to five words for what the new lines are about, lowercase except names, without the word meeting")
+private struct GeneratedChapter: Generable {
     let title: String
-    @Guide(description: "One short sentence on what the new lines cover")
     let summary: String
-    @Guide(description: "true when the new lines are still about the current chapter, false when the conversation moved to a different topic")
     let sameTopic: Bool
+
+    static var generationSchema: GenerationSchema {
+        GenerationSchema(
+            type: Self.self,
+            properties: [
+                GenerationSchema.Property(
+                    name: "title",
+                    description: "A short name of two to five words for what the new lines are about, lowercase except names, without the word meeting",
+                    type: String.self
+                ),
+                GenerationSchema.Property(
+                    name: "summary",
+                    description: "One short sentence on what the new lines cover",
+                    type: String.self
+                ),
+                GenerationSchema.Property(
+                    name: "sameTopic",
+                    description: "true when the new lines are still about the current chapter, false when the conversation moved to a different topic",
+                    type: Bool.self
+                ),
+            ]
+        )
+    }
+
+    init(_ content: GeneratedContent) throws {
+        self.title = try content.value(String.self, forProperty: "title")
+        self.summary = try content.value(String.self, forProperty: "summary")
+        self.sameTopic = try content.value(Bool.self, forProperty: "sameTopic")
+    }
+
+    var generatedContent: GeneratedContent {
+        GeneratedContent(properties: ["title": title, "summary": summary, "sameTopic": sameTopic])
+    }
 }
 
 @available(macOS 26.0, *)
-@Generable
-private struct GeneratedChapterLines {
-    @Guide(description: "The L numbers of every line about the chapter after, in order")
+private struct GeneratedChapterLines: Generable {
     let lines: [Int]
+
+    static var generationSchema: GenerationSchema {
+        GenerationSchema(
+            type: Self.self,
+            properties: [
+                GenerationSchema.Property(
+                    name: "lines",
+                    description: "The L numbers of every line about the chapter after, in order",
+                    type: [Int].self
+                ),
+            ]
+        )
+    }
+
+    init(_ content: GeneratedContent) throws {
+        self.lines = try content.value([Int].self, forProperty: "lines")
+    }
+
+    var generatedContent: GeneratedContent {
+        GeneratedContent(properties: ["lines": lines])
+    }
 }
 
 @available(macOS 26.0, *)

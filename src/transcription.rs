@@ -92,6 +92,7 @@ pub enum Transcriber {
 #[derive(Default)]
 pub struct WarmTranscriber {
     active: Option<Transcriber>,
+    spare: Option<Transcriber>,
 }
 
 #[cfg(target_os = "macos")]
@@ -227,12 +228,14 @@ impl WarmTranscriber {
     pub(crate) fn serving(model: Transcriber) -> Self {
         Self {
             active: Some(model),
+            spare: None,
         }
     }
 
     pub fn load() -> Result<Self> {
         Ok(Self {
             active: Some(Transcriber::load()?),
+            spare: None,
         })
     }
 
@@ -330,8 +333,13 @@ impl WarmTranscriber {
     }
 
     pub fn activate(&mut self, selection: &TranscriptionSelection) -> Result<&mut Transcriber> {
-        let needs_load = match &mut self.active {
-            Some(active) if active.matches_selection(selection) => false,
+        enum Ready {
+            Active,
+            Spare,
+            Load,
+        }
+        let ready = match &mut self.active {
+            Some(active) if active.matches_selection(selection) => Ready::Active,
             Some(Transcriber::Gguf(model)) if model.matches_model(selection.model) => {
                 model.set_language(selection)?;
                 tracing::info!(
@@ -339,13 +347,36 @@ impl WarmTranscriber {
                     language = %selection.language,
                     "switched transcription language in place"
                 );
-                false
+                Ready::Active
             }
-            _ => true,
+            _ => match &mut self.spare {
+                Some(spare) if spare.matches_selection(selection) => Ready::Spare,
+                Some(Transcriber::Gguf(model)) if model.matches_model(selection.model) => {
+                    model.set_language(selection)?;
+                    Ready::Spare
+                }
+                _ => Ready::Load,
+            },
         };
-        if needs_load {
-            let candidate = Transcriber::load_selection(selection)?;
-            self.active = Some(candidate);
+        match ready {
+            Ready::Active => {}
+            Ready::Spare => {
+                std::mem::swap(&mut self.active, &mut self.spare);
+                if let Some(active) = &mut self.active {
+                    active.prewarm()?;
+                }
+                tracing::info!(
+                    model = selection.model.as_str(),
+                    language = %selection.language,
+                    "switched to warm spare transcription model"
+                );
+            }
+            Ready::Load => {
+                let candidate = Transcriber::load_selection(selection)?;
+                if let Some(previous) = self.active.replace(candidate) {
+                    self.spare = Some(previous);
+                }
+            }
         }
         Ok(self
             .active

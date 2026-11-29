@@ -51,6 +51,9 @@ sign() {
 }
 
 export MACOSX_DEPLOYMENT_TARGET=15.0
+if ! xcrun --sdk macosx metal --version >/dev/null 2>&1; then
+  export TRANSCRIBE_CMAKE_ARGS="${TRANSCRIBE_CMAKE_ARGS:+$TRANSCRIBE_CMAKE_ARGS }-DGGML_METAL_EMBED_LIBRARY=ON"
+fi
 # Cargo may run through a wrapper that does not forward the environment (Kit's
 # HiveMind-backed cargo), so build-time variables also travel as --config.
 env_args=()
@@ -95,17 +98,30 @@ url_scheme=hex
 plutil -replace NSCameraUsageDescription -string "Hex mirrors and records a cabled iPhone's screen for a capture." "$bundle/Contents/Info.plist"
 rm -rf "$icon_output"
 mkdir -p "$icon_output"
-xcrun actool "$root/app/AppIcon.icon" \
-  --compile "$icon_output" \
-  --platform macosx \
-  --minimum-deployment-target 15.0 \
-  --app-icon AppIcon \
-  --standalone-icon-behavior all \
-  --output-partial-info-plist "$icon_info" \
-  --output-format human-readable-text \
-  --warnings \
-  --notices >&2
-cp "$icon_output/AppIcon.icns" "$icon_output/Assets.car" "$bundle/Contents/Resources/"
+if xcrun --find actool >/dev/null 2>&1; then
+  xcrun actool "$root/app/AppIcon.icon" \
+    --compile "$icon_output" \
+    --platform macosx \
+    --minimum-deployment-target 15.0 \
+    --app-icon AppIcon \
+    --standalone-icon-behavior all \
+    --output-partial-info-plist "$icon_info" \
+    --output-format human-readable-text \
+    --warnings \
+    --notices >&2
+  cp "$icon_output/AppIcon.icns" "$icon_output/Assets.car" "$bundle/Contents/Resources/"
+elif [ -f "/Applications/Hex.orig.app/Contents/Resources/AppIcon.icns" ]; then
+  cp "/Applications/Hex.orig.app/Contents/Resources/AppIcon.icns" \
+    "/Applications/Hex.orig.app/Contents/Resources/Assets.car" \
+    "$bundle/Contents/Resources/"
+elif [ -f "/Applications/Hex.app/Contents/Resources/AppIcon.icns" ]; then
+  cp "/Applications/Hex.app/Contents/Resources/AppIcon.icns" \
+    "/Applications/Hex.app/Contents/Resources/Assets.car" \
+    "$bundle/Contents/Resources/"
+else
+  echo "actool unavailable and no installed Hex.app icons found to copy." >&2
+  exit 1
+fi
 
 sign "$bundle/Contents/Library/HexMicrophone.driver"
 # Hex runs it only to decode the capture's movie, which needs no

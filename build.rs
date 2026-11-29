@@ -113,6 +113,15 @@ fn main() {
             developer_dir.trim()
         );
         println!("cargo:rustc-link-arg=-Wl,-rpath,{swift_runtime}");
+        let clt_runtime = PathBuf::from(developer_dir.trim())
+            .join("usr/lib")
+            .join(runtime);
+        if clt_runtime.is_dir() {
+            if runtime == "swift/macosx" {
+                println!("cargo:rustc-link-search=native={}", clt_runtime.display());
+            }
+            println!("cargo:rustc-link-arg=-Wl,-rpath,{}", clt_runtime.display());
+        }
     }
 }
 
