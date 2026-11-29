@@ -138,7 +138,6 @@ impl PauseChunks {
 
     /// Whether the chunks were encoded against `selection`. A capture whose
     /// selection changed mid-hold drops this handle and decodes whole.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn matches_selection(&self, selection: &TranscriptionSelection) -> bool {
         &self.selection == selection
     }

@@ -138,6 +138,19 @@ impl DictationFlavour {
     pub fn normal(self) -> bool {
         self == Self::Normal
     }
+
+    pub fn transcription_selection(self) -> crate::transcription::models::TranscriptionSelection {
+        match self {
+            Self::Second => crate::app_settings::second_dictation_selection()
+                .unwrap_or_else(|| crate::app_settings::transcription_selection().1),
+            _ => crate::app_settings::transcription_selection().1,
+        }
+    }
+
+    pub fn streams_on(self, engine: &crate::transcription::engine::TranscriptionEngine) -> bool {
+        let selection = self.transcription_selection();
+        engine.held_selection().is_none_or(|held| held == selection)
+    }
 }
 
 pub const MINIMUM_HOLD_DURATION: Duration = Duration::from_millis(300);

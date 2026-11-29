@@ -7,6 +7,7 @@ use crate::app_settings::MAX_EXTRA_DICTATION_SHORTCUTS;
 use crate::audio::CaptureInstant;
 use crate::control::{PrintReply, PrintedTranscript};
 use crate::suppression::{DictationHotkey, HotkeyAction, InputEvent};
+use crate::transcription::models::TranscriptionSelection;
 
 /// One of the dictation shortcut machines.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,15 +41,24 @@ impl Shortcut {
 }
 
 /// Per-capture output metadata for whichever shortcut machine is recording:
-/// whether Output processing is skipped (`raw`), and whether a `hex dictation
-/// start --print` command owns its transcript (`print`). Lives on `Hotkeys`
-/// only while a capture is active so neither fact can outlive a recording or
-/// leak into a later dictation.
+/// whether Output processing is skipped (`raw`), whether a `hex dictation
+/// start --print` command owns its transcript (`print`), and any per-shortcut
+/// speech model override (`transcription`). Lives on `Hotkeys` only while a
+/// capture is active so none of those facts can outlive a recording or leak
+/// into a later dictation.
 #[derive(Debug)]
 pub(super) struct ActiveCapture {
     pub(super) shortcut: Shortcut,
     pub(super) raw: bool,
     pub(super) print: Option<PrintReply>,
+    pub(super) transcription: Option<TranscriptionSelection>,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct ResolvedAction {
+    pub(super) raw: bool,
+    pub(super) print: Option<PrintReply>,
+    pub(super) transcription: Option<TranscriptionSelection>,
 }
 
 /// The dictation shortcut machines: dictation, Labs › Second dictation
@@ -454,11 +464,21 @@ impl Hotkeys {
     /// leftover print reply from an older recording is failed immediately so
     /// it can never answer this capture.
     pub(super) fn begin_capture(&mut self, shortcut: Shortcut, raw: bool) {
+        self.begin_capture_with(shortcut, raw, None);
+    }
+
+    pub(super) fn begin_capture_with(
+        &mut self,
+        shortcut: Shortcut,
+        raw: bool,
+        transcription: Option<TranscriptionSelection>,
+    ) {
         self.fail_print("its recording already ended");
         self.active = Some(ActiveCapture {
             shortcut,
             raw,
             print: None,
+            transcription,
         });
     }
 
@@ -480,6 +500,7 @@ impl Hotkeys {
                     shortcut: Shortcut::Dictation,
                     raw: false,
                     print: Some(print),
+                    transcription: None,
                 });
             }
         }
@@ -490,7 +511,7 @@ impl Hotkeys {
         self.active.take()
     }
 
-    /// Resolves `(raw, print)` for a shortcut's `action` and keeps `active`
+    /// Resolves capture metadata for a shortcut's `action` and keeps `active`
     /// synchronized with it. A `Start` begins a fresh capture (failing any
     /// leftover print reply); an ending action from the owning shortcut takes
     /// `active` and answers its `print` reply for discards or cancels, while
@@ -499,34 +520,50 @@ impl Hotkeys {
         &mut self,
         shortcut: Shortcut,
         action: HotkeyAction,
-    ) -> (bool, Option<PrintReply>) {
+    ) -> ResolvedAction {
         if action == HotkeyAction::Start {
             let raw = shortcut == Shortcut::Raw;
-            self.begin_capture(shortcut, raw);
-            return (raw, None);
+            let transcription = match shortcut {
+                Shortcut::Second => crate::app_settings::second_dictation_selection(),
+                _ => None,
+            };
+            self.begin_capture_with(shortcut, raw, transcription.clone());
+            return ResolvedAction {
+                raw,
+                print: None,
+                transcription,
+            };
         }
         // Labs › Model switch shortcut: it switches no capture, so it never
         // takes the active one; its own action does the swap.
         if action == HotkeyAction::ModelSwitch {
-            return (false, None);
+            return ResolvedAction::default();
         }
         if self
             .active
             .as_ref()
             .is_some_and(|active| active.shortcut != shortcut)
         {
-            return (false, None);
+            return ResolvedAction::default();
         }
         let Some(active) = self.active.take() else {
-            return (false, None);
+            return ResolvedAction::default();
         };
         match action {
-            HotkeyAction::Finish => (active.raw, active.print),
+            HotkeyAction::Finish => ResolvedAction {
+                raw: active.raw,
+                print: active.print,
+                transcription: active.transcription,
+            },
             HotkeyAction::Discard(_) => {
                 if let Some(print) = active.print {
                     print.send(PrintedTranscript::NoSpeech);
                 }
-                (active.raw, None)
+                ResolvedAction {
+                    raw: active.raw,
+                    print: None,
+                    transcription: None,
+                }
             }
             HotkeyAction::PasteLast
             | HotkeyAction::Meeting
@@ -536,7 +573,11 @@ impl Hotkeys {
                 if let Some(print) = active.print {
                     print.send(PrintedTranscript::Cancelled);
                 }
-                (active.raw, None)
+                ResolvedAction {
+                    raw: active.raw,
+                    print: None,
+                    transcription: None,
+                }
             }
             HotkeyAction::Start => unreachable!("handled above"),
         }
@@ -800,9 +841,11 @@ mod tests {
         );
         // Only `resolve_action` takes the reply; the action alone leaves it.
         assert!(hotkeys.active.as_ref().is_some_and(|a| a.print.is_some()));
-        let (raw, print) = hotkeys.resolve_action(Shortcut::Dictation, HotkeyAction::Finish);
-        assert!(!raw);
-        let print = print.expect("the transcript goes to the printing start");
+        let resolved = hotkeys.resolve_action(Shortcut::Dictation, HotkeyAction::Finish);
+        assert!(!resolved.raw);
+        let print = resolved
+            .print
+            .expect("the transcript goes to the printing start");
         assert!(hotkeys.active.is_none());
         print.send(PrintedTranscript::Text("Ship it.".into()));
         assert_eq!(
@@ -816,7 +859,7 @@ mod tests {
         assert!(
             hotkeys
                 .resolve_action(Shortcut::Dictation, HotkeyAction::Cancel)
-                .1
+                .print
                 .is_none()
         );
         assert!(hotkeys.active.is_none());
@@ -842,7 +885,7 @@ mod tests {
         assert!(
             hotkeys
                 .resolve_action(Shortcut::Raw, HotkeyAction::Finish)
-                .1
+                .print
                 .is_none()
         );
         assert!(hotkeys.active.as_ref().is_some_and(|a| a.print.is_some()));
@@ -856,7 +899,7 @@ mod tests {
         assert!(
             hotkeys
                 .resolve_action(Shortcut::Dictation, HotkeyAction::Start)
-                .1
+                .print
                 .is_none()
         );
         assert!(hotkeys.active.as_ref().is_some_and(|a| a.print.is_none()));
@@ -874,7 +917,7 @@ mod tests {
                     Shortcut::Dictation,
                     HotkeyAction::Discard(DiscardCause::Key)
                 )
-                .1
+                .print
                 .is_none()
         );
         assert!(hotkeys.active.is_none());
@@ -905,14 +948,17 @@ mod tests {
         hotkeys.begin_capture(Shortcut::Dictation, true);
         let (start, _printed) = PrintReply::channel();
         hotkeys.keep_print(start);
-        let (raw, print) = hotkeys.resolve_action(Shortcut::Dictation, HotkeyAction::Finish);
-        assert!(raw, "raw --print preserves raw mode");
-        assert!(print.is_some(), "raw --print preserves the print reply");
+        let resolved = hotkeys.resolve_action(Shortcut::Dictation, HotkeyAction::Finish);
+        assert!(resolved.raw, "raw --print preserves raw mode");
+        assert!(
+            resolved.print.is_some(),
+            "raw --print preserves the print reply"
+        );
         assert!(hotkeys.active.is_none(), "active capture clears on finish");
 
         // A raw shortcut capture taken by control stop keeps raw=true and clears.
-        let (raw, print) = hotkeys.resolve_action(Shortcut::Raw, HotkeyAction::Start);
-        assert!(raw && print.is_none());
+        let resolved = hotkeys.resolve_action(Shortcut::Raw, HotkeyAction::Start);
+        assert!(resolved.raw && resolved.print.is_none());
         let stopped = hotkeys.take_capture().expect("active raw capture");
         assert!(stopped.raw);
         assert!(stopped.print.is_none());
@@ -921,7 +967,7 @@ mod tests {
         // Nothing left latched when no capture is active.
         assert_eq!(
             hotkeys.resolve_action(Shortcut::Dictation, HotkeyAction::Finish),
-            (false, None)
+            ResolvedAction::default()
         );
     }
 
@@ -955,5 +1001,21 @@ mod tests {
         machines.process(key_down(50), at);
         assert!(machines.caps_lock.tracked_key_codes().is_empty());
         assert_eq!(machines.dictation.tracked_key_codes().len(), 3);
+    }
+
+    #[test]
+    fn per_capture_transcription_override_stays_scoped_to_its_capture() {
+        let mut hotkeys = hotkeys();
+        let polish = TranscriptionSelection {
+            model: crate::transcription::models::TranscriptionModelId::WhisperLargeV3Turbo,
+            language: "pl".into(),
+        };
+        hotkeys.begin_capture_with(Shortcut::Second, false, Some(polish.clone()));
+        let finished = hotkeys.resolve_action(Shortcut::Second, HotkeyAction::Finish);
+        assert_eq!(finished.transcription, Some(polish));
+        assert!(hotkeys.active.is_none());
+
+        let next = hotkeys.resolve_action(Shortcut::Dictation, HotkeyAction::Start);
+        assert_eq!(next.transcription, None);
     }
 }

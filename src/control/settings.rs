@@ -397,6 +397,13 @@ pub fn apply(
                     .map_err(|error| invalid(name, &error.to_string()))?;
             }
         }
+        "second_dictation_transcription" => {
+            if let Some(choice) = &candidate.second_dictation_transcription {
+                choice
+                    .validate()
+                    .map_err(|error| invalid(name, &error.to_string()))?;
+            }
+        }
         "model_switch_other" => {
             if let Some(choice) = &candidate.model_switch_other {
                 choice

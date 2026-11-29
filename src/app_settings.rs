@@ -111,6 +111,8 @@ static HOTKEY_CAPTURE_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Distinct names for the tests' settings folders.
 static SETTINGS_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 static TRANSCRIPTION_SELECTION: OnceLock<RwLock<RuntimeTranscriptionSelection>> = OnceLock::new();
+static SECOND_DICTATION_SELECTION: OnceLock<RwLock<Option<TranscriptionSelection>>> =
+    OnceLock::new();
 static MICROPHONE_SELECTION: OnceLock<RwLock<RuntimeMicrophoneSelection>> = OnceLock::new();
 #[cfg(hex_capture)]
 static CAPTURE_SETTINGS: OnceLock<RwLock<CaptureSettings>> = OnceLock::new();
@@ -328,9 +330,13 @@ pub struct AppSettings {
     /// Unbound by default and ignored while its Labs toggle is off.
     pub typed_text_hotkey: Option<HotkeyBinding>,
     /// Labs › Second dictation shortcut: another shortcut that dictates
-    /// exactly as `dictation_hotkey` does. Unbound by default and ignored
-    /// while its Labs toggle is off.
+    /// like `dictation_hotkey`, optionally with `second_dictation_transcription`.
+    /// Unbound by default and ignored while its Labs toggle is off.
     pub second_dictation_hotkey: Option<HotkeyBinding>,
+    /// Labs › Second dictation shortcut: optional model and language used
+    /// when `second_dictation_hotkey` starts a dictation. `None` uses
+    /// `transcription`.
+    pub second_dictation_transcription: Option<KeyboardModelChoice>,
     /// Labs › More dictation shortcuts (macOS): up to
     /// [`MAX_EXTRA_DICTATION_SHORTCUTS`] more, each with its own binding and
     /// activation mode. Saved rows stay while the Lab is off but never
@@ -511,6 +517,7 @@ impl Default for AppSettings {
             raw_dictation_hotkey: None,
             typed_text_hotkey: None,
             second_dictation_hotkey: None,
+            second_dictation_transcription: None,
             model_switch_other: None,
             model_switch_hotkey: None,
             extra_dictation_hotkeys: Vec::new(),
@@ -951,6 +958,7 @@ impl AppSettings {
         set_transcription_selection(&crate::transcription::custom_models::runnable(
             &self.transcription,
         ));
+        set_second_dictation_selection(self.second_dictation_selection());
         set_microphone_selection(self.microphone.as_deref());
         #[cfg(target_os = "macos")]
         crate::dictation::config::update_dictation_profiles(
@@ -1203,6 +1211,17 @@ impl AppSettings {
             .filter(|binding| !self.hotkey_in_use(HotkeySlot::SecondDictation, binding))
     }
 
+    pub fn second_dictation_selection(&self) -> Option<TranscriptionSelection> {
+        if !self.labs.second_dictation_shortcut {
+            return None;
+        }
+        let choice = self.second_dictation_transcription.as_ref()?;
+        Some(TranscriptionSelection {
+            model: choice.model,
+            language: choice.language.clone(),
+        })
+    }
+
     /// Labs › Model switch shortcut's binding while it takes effect: its
     /// toggle on, a saved other model, bound with a key (every OS matches it
     /// as a key press), and sharing no key with another active shortcut.
@@ -1320,6 +1339,19 @@ pub fn transcription_selection() -> (u64, TranscriptionSelection) {
     let state = TRANSCRIPTION_SELECTION.get_or_init(Default::default);
     let state = state.read().unwrap_or_else(|error| error.into_inner());
     (state.revision, state.selection.clone())
+}
+
+fn set_second_dictation_selection(selection: Option<TranscriptionSelection>) {
+    let state = SECOND_DICTATION_SELECTION.get_or_init(Default::default);
+    *state.write().unwrap_or_else(|error| error.into_inner()) = selection;
+}
+
+pub fn second_dictation_selection() -> Option<TranscriptionSelection> {
+    let state = SECOND_DICTATION_SELECTION.get_or_init(Default::default);
+    state
+        .read()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone()
 }
 
 pub fn recording_duck_volume() -> f32 {

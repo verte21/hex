@@ -330,11 +330,20 @@ impl WarmTranscriber {
     }
 
     pub fn activate(&mut self, selection: &TranscriptionSelection) -> Result<&mut Transcriber> {
-        if !self
-            .active
-            .as_ref()
-            .is_some_and(|model| model.matches_selection(selection))
-        {
+        let needs_load = match &mut self.active {
+            Some(active) if active.matches_selection(selection) => false,
+            Some(Transcriber::Gguf(model)) if model.matches_model(selection.model) => {
+                model.set_language(selection)?;
+                tracing::info!(
+                    model = selection.model.as_str(),
+                    language = %selection.language,
+                    "switched transcription language in place"
+                );
+                false
+            }
+            _ => true,
+        };
+        if needs_load {
             let candidate = Transcriber::load_selection(selection)?;
             self.active = Some(candidate);
         }

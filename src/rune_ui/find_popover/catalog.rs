@@ -58,6 +58,13 @@ pub(super) fn entries(ui: &Ui) -> Vec<Entry> {
                 tr("Second dictation shortcut"),
                 tr("Dictates like the shortcut above"),
             );
+            add(
+                g,
+                "second-dictation-transcription",
+                false,
+                tr("Second shortcut model"),
+                tr("The model and language the second shortcut transcribes with"),
+            );
         }
         if Feature::ModelSwitchShortcut.on(&ui.settings) {
             add(

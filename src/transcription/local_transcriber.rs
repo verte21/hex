@@ -21,6 +21,8 @@ pub struct LocalTranscriber {
     session: OfflineGgufSession,
     selection: TranscriptionSelection,
     options: RunOptions,
+    supports_language_detect: bool,
+    advertised_languages: Vec<String>,
     device_label: String,
     /// Where it runs, for Settings and `hex status`.
     backend: crate::transcription::SpeechBackend,
@@ -550,6 +552,8 @@ impl LocalTranscriber {
             session,
             selection: selection.clone(),
             options,
+            supports_language_detect: capabilities.supports_language_detect,
+            advertised_languages: capabilities.languages,
             device_label,
             backend,
             max_audio_samples: crate::transcription::models::max_audio_chunk_samples(
@@ -682,6 +686,36 @@ impl LocalTranscriber {
 
     pub(crate) fn matches_selection(&self, selection: &TranscriptionSelection) -> bool {
         &self.selection == selection
+    }
+
+    pub(crate) fn set_language(&mut self, selection: &TranscriptionSelection) -> Result<()> {
+        let definition = validate(selection)?;
+        let runtime_language = crate::transcription::gguf_session::validate_gguf_language(
+            &definition,
+            selection,
+            self.supports_language_detect,
+            &self.advertised_languages,
+        )?;
+        self.options.language = runtime_language;
+        self.selection = selection.clone();
+        Ok(())
+    }
+
+    pub(crate) fn activate(&mut self, selection: &TranscriptionSelection) -> Result<()> {
+        if self.matches_selection(selection) {
+            return Ok(());
+        }
+        if self.selection.model == selection.model {
+            self.set_language(selection)?;
+            tracing::info!(
+                model = selection.model.as_str(),
+                language = %selection.language,
+                "switched local transcription language in place"
+            );
+            return Ok(());
+        }
+        *self = Self::load(selection)?;
+        Ok(())
     }
 
     /// The out-of-memory fallback this model took, for the dictation engine

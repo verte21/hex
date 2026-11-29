@@ -49,6 +49,39 @@ pub(crate) fn job_cancel() -> Option<transcribe_cpp::CancelToken> {
     JOB_CANCEL.with(|slot| slot.borrow().clone())
 }
 
+pub(crate) fn validate_gguf_language(
+    definition: &ModelDefinition,
+    selection: &TranscriptionSelection,
+    supports_language_detect: bool,
+    advertised_languages: &[String],
+) -> Result<Option<String>> {
+    if selection.language == AUTO_LANGUAGE
+        && definition.accepts_language_hint
+        && !supports_language_detect
+    {
+        return Err(eyre!(
+            "{} does not advertise automatic language detection",
+            definition.name
+        ));
+    }
+    let runtime_language = definition
+        .runtime_language_hint(&selection.language)
+        .map(str::to_string);
+    if let Some(runtime_language) = &runtime_language
+        && !advertised_languages.is_empty()
+        && !advertised_languages
+            .iter()
+            .any(|language| language == runtime_language)
+    {
+        return Err(eyre!(
+            "{} does not advertise support for {}",
+            definition.name,
+            crate::transcription::models::language_name(&selection.language)
+        ));
+    }
+    Ok(runtime_language)
+}
+
 pub(crate) fn validate_gguf_artifact(
     path: &Path,
     definition: &ModelDefinition,
@@ -71,21 +104,7 @@ pub(crate) fn validate_gguf_artifact(
             artifact.variant
         ));
     }
-    // Auto gates a hint, so it needs detection only from a model that takes
-    // one: a no-hint head (Parakeet v3, Granite) hears the language itself,
-    // whatever its file's lang_detect metadata says.
-    if selection.language == AUTO_LANGUAGE
-        && definition.accepts_language_hint
-        && !supports_language_detect
-    {
-        return Err(eyre!(
-            "{} does not advertise automatic language detection",
-            definition.name
-        ));
-    }
-    Ok(definition
-        .runtime_language_hint(&selection.language)
-        .map(str::to_string))
+    validate_gguf_language(definition, selection, supports_language_detect, &[])
 }
 
 // On GPU devices only the per-token decoder runs on CPU; extra spin-waiting ggml

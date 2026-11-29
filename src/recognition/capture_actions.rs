@@ -21,10 +21,7 @@ fn start_with_hud(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn handle_hotkey_action(
     action: HotkeyAction,
-    raw: bool,
-    print: Option<PrintReply>,
-    // Labs › Each shortcut picks a mode: the mode the shortcut that started
-    // this capture names, if any.
+    resolved: hotkeys::ResolvedAction,
     picked_mode: Option<String>,
     action_at: CaptureInstant,
     dictation: &DictationAudio,
@@ -37,7 +34,22 @@ pub(super) fn handle_hotkey_action(
 ) -> Result<bool> {
     match action {
         HotkeyAction::Start => {
-            if !start_with_hud(indicator, || dictation.start(action_at))? {
+            let allow_stream = match &resolved.transcription {
+                Some(override_selection) => worker
+                    .engine()
+                    .and_then(|engine| engine.held_selection())
+                    .is_some_and(|held| &held == override_selection),
+                None => {
+                    let (_, global) = crate::app_settings::transcription_selection();
+                    worker
+                        .engine()
+                        .and_then(|engine| engine.held_selection())
+                        .is_none_or(|held| held == global)
+                }
+            };
+            if !start_with_hud(indicator, || {
+                dictation.start_with_streaming(action_at, allow_stream)
+            })? {
                 return Ok(false);
             }
             // This capture remembers the press it started from. The latch
@@ -84,9 +96,10 @@ pub(super) fn handle_hotkey_action(
                 events,
                 indicator,
                 release.capture,
-                print,
-                raw,
+                resolved.print,
+                resolved.raw,
                 None,
+                resolved.transcription,
             )
             .map(drop)
         }
@@ -165,6 +178,7 @@ pub(super) fn finish_hotkey_dictation(
     print: Option<PrintReply>,
     raw: bool,
     stop_phrase: Option<String>,
+    selection_override: Option<crate::transcription::models::TranscriptionSelection>,
 ) -> Result<FinishResult> {
     if dictation.become_intentional(action_at)? && pressed_cold {
         feedback::play(Tone::DictationStart);
@@ -194,13 +208,23 @@ pub(super) fn finish_hotkey_dictation(
             events,
             indicator,
             stop_phrase,
+            selection_override,
         )?,
         Some(print) => finish_dictation_with(
             dictation,
             action_at,
             POST_RELEASE_TAIL,
             // Narration lands on its screenshot either way, never pasted.
-            |clip, _| worker.transcribe_printed(clip, print, raw, context.clone(), stop_phrase),
+            |clip, _| {
+                worker.transcribe_printed(
+                    clip,
+                    print,
+                    raw,
+                    context.clone(),
+                    stop_phrase,
+                    selection_override,
+                )
+            },
             device,
             events,
             indicator,
@@ -284,8 +308,7 @@ pub(super) fn control_dictation(
             hotkeys.suspend_recording();
             handle_hotkey_action(
                 HotkeyAction::CancelShortcut,
-                false,
-                None,
+                hotkeys::ResolvedAction::default(),
                 None,
                 input.captured_through(),
                 input,
@@ -340,8 +363,11 @@ pub(super) fn control_dictation(
             hotkeys.begin_capture(Shortcut::Dictation, raw);
             let accepted = handle_hotkey_action(
                 HotkeyAction::Start,
-                raw,
-                None,
+                hotkeys::ResolvedAction {
+                    raw,
+                    print: None,
+                    transcription: None,
+                },
                 None,
                 capture_boundary(input, release.press),
                 input,
@@ -396,6 +422,9 @@ pub(super) fn control_dictation(
             let printing = print.is_some();
             let active = hotkeys.take_capture();
             let raw = active.as_ref().is_some_and(|capture| capture.raw);
+            let transcription = active
+                .as_ref()
+                .and_then(|capture| capture.transcription.clone());
             let start_print = active.and_then(|capture| capture.print);
             let start_printed = start_print.is_some();
             // A print-only recording answers its start command too: both it
@@ -421,6 +450,7 @@ pub(super) fn control_dictation(
                 print,
                 raw,
                 None,
+                transcription,
             )?;
             match finished {
                 FinishResult::Discarded | FinishResult::Silent if printing => {

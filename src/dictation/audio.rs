@@ -141,6 +141,7 @@ struct State {
 #[derive(Clone, Copy)]
 enum CaptureKind {
     Hotkey,
+    HotkeyOffline,
     Programmatic,
 }
 
@@ -426,6 +427,17 @@ impl DictationAudio {
     /// Annotate capture still uses the microphone.
     pub fn pin_microphone(&self, device: Option<String>) -> Result<Option<bool>> {
         self.call(|reply| Command::PinMicrophone { device, reply })
+    }
+
+    pub fn start_with_streaming(&self, at: CaptureInstant, stream: bool) -> Result<bool> {
+        self.start_capture(
+            at,
+            if stream {
+                CaptureKind::Hotkey
+            } else {
+                CaptureKind::HotkeyOffline
+            },
+        )
     }
 
     pub fn start_programmatic(&self, at: CaptureInstant) -> Result<()> {
@@ -1245,12 +1257,16 @@ impl Owner {
                     tracing::warn!(
                         "microphone stream failed before the hold threshold; reopening for the same press"
                     );
+                    let kind = match self.slot {
+                        CaptureSlot::Recording { kind } => kind,
+                        _ => CaptureKind::Hotkey,
+                    };
                     let capture = CaptureMarker::new();
                     self.capture.cancel();
                     self.close_input();
                     self.enter(CaptureSlot::Pending(PendingCapture {
                         at,
-                        kind: CaptureKind::Hotkey,
+                        kind,
                         intentional_at: None,
                         _capture: capture,
                     }));
@@ -1264,7 +1280,7 @@ impl Owner {
                     && matches!(
                         self.slot,
                         CaptureSlot::Recording {
-                            kind: CaptureKind::Hotkey
+                            kind: CaptureKind::Hotkey | CaptureKind::HotkeyOffline
                         }
                     );
                 self.capture.cancel();
@@ -1395,7 +1411,7 @@ impl Owner {
         crate::audio::airpods_stereo::note_dictation_activity();
         let while_dictating = crate::app_settings::recording_audio_behavior();
         match kind {
-            CaptureKind::Hotkey => self
+            CaptureKind::Hotkey | CaptureKind::HotkeyOffline => self
                 .capture
                 .start_hotkey_at(at, crate::dictation::hotkey_pre_roll(while_dictating)),
             CaptureKind::Programmatic => self.capture.start_programmatic_at(at),

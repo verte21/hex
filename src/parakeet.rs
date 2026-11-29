@@ -31,6 +31,8 @@ pub struct Parakeet {
     options: RunOptions,
     name: String,
     selection: Option<TranscriptionSelection>,
+    supports_language_detect: bool,
+    advertised_languages: Vec<String>,
     max_audio_samples: Option<usize>,
     _weights: procwatch::Lease,
 }
@@ -394,8 +396,17 @@ impl DictationWorker {
         target: TranscriptionTarget,
         context: ContextSnapshot,
         stop_phrase: Option<String>,
+        selection_override: Option<TranscriptionSelection>,
     ) -> Result<DictationJobId, &'static str> {
-        self.submit(clip, target, context, None, stop_phrase, None)
+        self.submit(
+            clip,
+            target,
+            context,
+            None,
+            stop_phrase,
+            None,
+            selection_override,
+        )
     }
 
     /// Like [`Self::transcribe`], for a shortcut capture released at
@@ -408,8 +419,17 @@ impl DictationWorker {
         context: ContextSnapshot,
         stop_phrase: Option<String>,
         released_at: Instant,
+        selection_override: Option<TranscriptionSelection>,
     ) -> Result<DictationJobId, &'static str> {
-        self.submit(clip, target, context, None, stop_phrase, Some(released_at))
+        self.submit(
+            clip,
+            target,
+            context,
+            None,
+            stop_phrase,
+            Some(released_at),
+            selection_override,
+        )
     }
 
     /// Like a paste, but the transcript (processed unless `raw`) goes to
@@ -421,15 +441,25 @@ impl DictationWorker {
         raw: bool,
         context: ContextSnapshot,
         stop_phrase: Option<String>,
+        selection_override: Option<TranscriptionSelection>,
     ) -> Result<DictationJobId, &'static str> {
         let target = if raw {
             TranscriptionTarget::RawPrint
         } else {
             TranscriptionTarget::Print
         };
-        self.submit(clip, target, context, Some(print), stop_phrase, None)
+        self.submit(
+            clip,
+            target,
+            context,
+            Some(print),
+            stop_phrase,
+            None,
+            selection_override,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn submit(
         &self,
         mut clip: DictationClip,
@@ -438,6 +468,7 @@ impl DictationWorker {
         print: Option<crate::control::PrintReply>,
         stop_phrase: Option<String>,
         released_at: Option<Instant>,
+        selection_override: Option<TranscriptionSelection>,
     ) -> Result<DictationJobId, &'static str> {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         let job_id = DictationJobId(state.next_output_sequence()?);
@@ -457,7 +488,8 @@ impl DictationWorker {
         let control = Arc::new(JobControl {
             print: Mutex::new(print),
         });
-        let (_, selection) = crate::app_settings::transcription_selection();
+        let selection =
+            selection_override.unwrap_or_else(|| crate::app_settings::transcription_selection().1);
         let language = selection.language.clone();
         let submitted_at = Instant::now();
         let audio_ms = clip.duration_ms();
@@ -470,20 +502,21 @@ impl DictationWorker {
         // vocabulary, when a biased stream (Parakeet) compiled the capture's
         // exact screen terms at begin, or when a prompt model has none.
         let screen_terms = context.screen_terms.clone();
+        let engine_matches_selection = engine
+            .held_selection()
+            .is_some_and(|held| held == selection);
         let uses_terms = crate::dictation::vocabulary::uses_terms_for(selection.model);
         let streams_terms = crate::dictation::vocabulary::streams_terms_for(selection.model);
-        let mut stream = clip
-            .take_stream()
-            .filter(|stream| stream.reusable_for(&screen_terms, uses_terms, streams_terms));
+        let mut stream = clip.take_stream().filter(|stream| {
+            engine_matches_selection
+                && stream.reusable_for(&screen_terms, uses_terms, streams_terms)
+        });
         if let Some(stream) = &mut stream {
             stream.set_punctuates_downstream(crate::dictation::cleanup::will_punctuate(
                 target.processes(),
                 &language,
             ));
         }
-        // Pause chunks decoded during the hold heard the terms the window
-        // read had found by then: they stand in for the clip's start when
-        // those are this capture's terms.
         let pause_chunks = clip
             .take_pause_chunks()
             .filter(|chunks| chunks.reusable_for(&selection, &screen_terms, uses_terms));
@@ -1336,6 +1369,8 @@ impl Parakeet {
             options,
             name,
             selection: selection.cloned(),
+            supports_language_detect: capabilities.supports_language_detect,
+            advertised_languages: capabilities.languages,
             max_audio_samples: crate::transcription::models::max_audio_chunk_samples(
                 &architecture,
                 capabilities.max_audio_ms,
@@ -1388,6 +1423,25 @@ impl Parakeet {
 
     pub(crate) fn matches_selection(&self, selection: &TranscriptionSelection) -> bool {
         self.selection.as_ref() == Some(selection)
+    }
+
+    pub(crate) fn matches_model(&self, model: TranscriptionModelId) -> bool {
+        self.selection
+            .as_ref()
+            .is_some_and(|selection| selection.model == model)
+    }
+
+    pub(crate) fn set_language(&mut self, selection: &TranscriptionSelection) -> Result<()> {
+        let definition = validate(selection)?;
+        let runtime_language = crate::transcription::gguf_session::validate_gguf_language(
+            &definition,
+            selection,
+            self.supports_language_detect,
+            &self.advertised_languages,
+        )?;
+        self.options.language = runtime_language;
+        self.selection = Some(selection.clone());
+        Ok(())
     }
 
     pub(crate) fn selection(&self) -> Option<&TranscriptionSelection> {

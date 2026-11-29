@@ -31,6 +31,7 @@ pub(in crate::rune_ui) mod chinese;
 mod model_switch;
 pub(in crate::rune_ui) mod my_languages;
 mod page;
+mod second_shortcut;
 mod shortcuts;
 
 /// Labs › More dictation shortcuts (macOS): General's extra shortcut rows.
@@ -82,17 +83,9 @@ fn basics(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
             rows.extend(cancel);
         }
         // Labs › Second dictation shortcut: another key that dictates like
-        // the one above, such as on an external keyboard.
+        // the one above, optionally with its own model and language.
         if crate::labs::Feature::SecondDictationShortcut.on(&ui.settings) {
-            rows.extend(shortcut_rows(
-                ui,
-                p,
-                "second-dictation-shortcut",
-                &KEYBOARD,
-                tr("Second dictation shortcut"),
-                ShortcutTarget::SecondDictation,
-                None,
-            ));
+            rows.extend(second_shortcut::rows(ui, p, layer));
         }
         // Labs › Model switch shortcut: one key that swaps dictation to the
         // other speech model and language, and back.

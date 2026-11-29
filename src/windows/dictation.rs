@@ -1058,7 +1058,7 @@ pub fn run(
                     }
                     // Short taps and shortcut chords never reach the model;
                     // the stream starts with the backlog once the hold counts.
-                    if active.feedback_started {
+                    if active.feedback_started && active.flavour.streams_on(&engine) {
                         capture.begin_stream(&engine);
                     }
                     if let Some(partial) = capture.report_live_text()

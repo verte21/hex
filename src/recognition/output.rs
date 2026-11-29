@@ -20,10 +20,12 @@ use super::{DictationSink, FinishResult};
 /// a copy-only dictation, or answers a print-only one; anything else keeps
 /// the previous failure, with its error tone and Failed HUD, and tells a
 /// printing command it failed.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn interrupted_dictation(
     salvaged: Option<(DictationClip, ContextSnapshot)>,
     mut print: Option<crate::control::PrintReply>,
     raw: bool,
+    selection_override: Option<crate::transcription::models::TranscriptionSelection>,
     worker: &DictationWorker,
     device: &str,
     events: &mut EventLog,
@@ -38,8 +40,10 @@ pub(super) fn interrupted_dictation(
     if let Some((clip, context)) = salvaged {
         let reply = print.take();
         let submit = |clip| match reply {
-            Some(reply) => worker.transcribe_printed(clip, reply, raw, context, None),
-            None => worker.transcribe(clip, target, context, None),
+            Some(reply) => {
+                worker.transcribe_printed(clip, reply, raw, context, None, selection_override)
+            }
+            None => worker.transcribe(clip, target, context, None, selection_override),
         };
         if salvage_dictation(clip, submit, device, events, indicator)?.is_some() {
             // The capture ended with a job, not a failure: the HUD keeps
@@ -100,6 +104,7 @@ pub(super) fn finish_dictation(
     events: &mut EventLog,
     indicator: DictationSink<'_>,
     stop_phrase: Option<String>,
+    selection_override: Option<crate::transcription::models::TranscriptionSelection>,
 ) -> Result<FinishResult> {
     finish_dictation_with(
         capture,
@@ -117,6 +122,7 @@ pub(super) fn finish_dictation(
                 context.clone(),
                 stop_phrase,
                 release_instant(ended_at),
+                selection_override,
             )
         },
         device,

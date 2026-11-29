@@ -823,7 +823,9 @@ pub(crate) fn run(
                             &mut next_capture_id,
                             &mut active_typing,
                         );
-                        stream_when_due(&mut capture, &engine, toggle);
+                        if recording_flavour.streams_on(&engine) {
+                            stream_when_due(&mut capture, &engine, toggle);
+                        }
                     } else {
                         // The microphone cannot capture yet: recording begins
                         // at its first fresh chunk.
@@ -1217,7 +1219,9 @@ pub(crate) fn run(
                         &mut active_typing,
                     );
                 }
-                stream_when_due(&mut capture, &engine, toggle);
+                if service.is_active() || recording_flavour.streams_on(&engine) {
+                    stream_when_due(&mut capture, &engine, toggle);
+                }
                 if let Some(partial) = capture.report_live_text() {
                     if let Some(typing) = &active_typing {
                         typing.session.preedit(&partial.stable, &partial.tentative);

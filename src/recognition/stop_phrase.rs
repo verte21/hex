@@ -82,7 +82,7 @@ fn finish_hands_free(
     let Some((shortcut, action)) = hotkeys.finish_hands_free() else {
         return Ok(());
     };
-    let (raw, print) = hotkeys.resolve_action(shortcut, action);
+    let resolved = hotkeys.resolve_action(shortcut, action);
     match &phrase {
         Some(phrase) => tracing::info!(
             phrase_chars = phrase.chars().count(),
@@ -100,9 +100,10 @@ fn finish_hands_free(
         events,
         indicator,
         pressed_cold,
-        print,
-        raw,
+        resolved.print,
+        resolved.raw,
         phrase,
+        resolved.transcription,
     )
     .map(drop)
 }

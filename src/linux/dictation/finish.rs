@@ -157,10 +157,8 @@ fn queue_clip(
     let mut stream = clip.take_stream();
     let pause_chunks = clip.take_pause_chunks();
     let samples = clip.into_transcription_samples();
-    let language = engine
-        .held_selection()
-        .unwrap_or_else(|| crate::app_settings::transcription_selection().1)
-        .language;
+    let selection = job.flavour.transcription_selection();
+    let language = selection.language.clone();
     if let Some(stream) = &mut stream {
         stream.set_punctuates_downstream(crate::dictation::cleanup::will_punctuate(
             !job.flavour.raw(),
@@ -169,7 +167,7 @@ fn queue_clip(
     }
     let recording = crate::history::Recording::keep(&samples);
     let job = OutputJob::Dictation(Box::new(Job {
-        transcript: engine.finish(stream, pause_chunks, samples)?,
+        transcript: engine.finish_for(stream, pause_chunks, samples, selection)?,
         context: job.context,
         audio_ms,
         language,

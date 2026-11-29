@@ -198,6 +198,12 @@ pub(super) const KEYS: &[Key] = &[
          none (the default) turns it off",
     ),
     optional(
+        "second_dictation_transcription",
+        Kind::Json,
+        "Labs: optional model and language for second_dictation_hotkey, as \
+         {\"model\": ..., \"language\": ...}; none (the default) uses the active dictation model",
+    ),
+    optional(
         "model_switch_hotkey",
         Kind::Shortcut(HotkeySlot::ModelSwitch),
         "Labs: the shortcut that swaps dictation to the other speech model and language, \

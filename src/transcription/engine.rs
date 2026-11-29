@@ -734,6 +734,35 @@ impl TranscriptionEngine {
         )
     }
 
+    #[cfg(not(target_os = "macos"))]
+    pub fn finish_for(
+        &self,
+        stream: Option<LiveStream>,
+        pause_chunks: Option<PauseChunks>,
+        clip: Vec<f32>,
+        selection: crate::transcription::models::TranscriptionSelection,
+    ) -> Result<PendingTranscript> {
+        let engine_matches = self.held_selection().is_some_and(|held| held == selection);
+        let stream = stream.filter(|_| engine_matches);
+        let pause_chunks =
+            pause_chunks.filter(|chunks| engine_matches && chunks.matches_selection(&selection));
+        self.finish_with_chunks(
+            stream,
+            pause_chunks,
+            clip,
+            Box::new(move |model, clip| {
+                model
+                    .activate(&selection)
+                    .map_err(|error| format!("{error:#}"))?;
+                let clip =
+                    padded_whole_clip(clip, crate::labs::skip_pauses(), Some(model.model_id()));
+                model
+                    .transcribe(&clip)
+                    .map_err(|error| format!("{error:#}"))
+            }),
+        )
+    }
+
     /// Like `finish`, with the caller's offline transcription of the clip.
     #[cfg(test)]
     pub fn finish_with(

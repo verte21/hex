@@ -61,6 +61,7 @@ mod rise_and_fall;
 mod routing;
 mod russian;
 mod screenshots;
+mod second_shortcut;
 mod settings;
 mod shortcut_paste;
 mod shortcut_picks_mode;

@@ -333,8 +333,7 @@ pub fn listen(
         if !caps_lock_on && hotkeys.stop_caps_lock() {
             handle_hotkey_action(
                 HotkeyAction::Cancel,
-                false,
-                None,
+                hotkeys::ResolvedAction::default(),
                 None,
                 input.captured_through(),
                 &input,
@@ -570,6 +569,7 @@ pub fn listen(
                                     TranscriptionTarget::Service,
                                     ContextSnapshot::default(),
                                     None,
+                                    None,
                                 ) {
                                     Ok(job_id) => {
                                         programmatic_results.insert(
@@ -751,8 +751,7 @@ pub fn listen(
         if hotkeys.configure(CaptureInstant::now()) {
             handle_hotkey_action(
                 HotkeyAction::Cancel,
-                false,
-                None,
+                hotkeys::ResolvedAction::default(),
                 None,
                 input.captured_through(),
                 &input,
@@ -777,8 +776,7 @@ pub fn listen(
         if hotkeys.suspend_when(hotkey_capture_suspended) {
             handle_hotkey_action(
                 HotkeyAction::Cancel,
-                false,
-                None,
+                hotkeys::ResolvedAction::default(),
                 None,
                 input.captured_through(),
                 &input,
@@ -803,15 +801,14 @@ pub fn listen(
             let Some(action) = hotkeys.caps_lock_press() else {
                 continue;
             };
-            let (raw, print) = if action == HotkeyAction::Start {
-                (false, None)
+            let resolved = if action == HotkeyAction::Start {
+                hotkeys::ResolvedAction::default()
             } else {
                 hotkeys.resolve_action(Shortcut::CapsLock, action)
             };
             let accepted = handle_hotkey_action(
                 action,
-                raw,
-                print,
+                resolved,
                 None,
                 at,
                 &input,
@@ -840,15 +837,14 @@ pub fn listen(
             && let Some((shortcut, action)) = hotkeys.middle_mouse_press()
         {
             tracing::info!(action = ?action, "middle mouse long press");
-            let (raw, print) = if action == HotkeyAction::Start {
-                (false, None)
+            let resolved = if action == HotkeyAction::Start {
+                hotkeys::ResolvedAction::default()
             } else {
                 hotkeys.resolve_action(shortcut, action)
             };
             let accepted = handle_hotkey_action(
                 action,
-                raw,
-                print,
+                resolved,
                 None,
                 CaptureInstant::now(),
                 &input,
@@ -936,7 +932,7 @@ pub fn listen(
             // dictates as usual while the capture records, the capture's own
             // narration hearing the same microphone timeline.
             for (shortcut, action) in hotkeys.process(input_event, capture_at) {
-                let (raw, print) = hotkeys.resolve_action(shortcut, action);
+                let resolved = hotkeys.resolve_action(shortcut, action);
                 // Only a physical edge from the owner of a shortcut recording.
                 // Control requests also use CancelShortcut, but never come here.
                 #[cfg(hex_capture)]
@@ -976,11 +972,8 @@ pub fn listen(
                 }
                 let accepted = handle_hotkey_action(
                     action,
-                    raw,
-                    print,
+                    resolved,
                     match shortcut {
-                        // Labs › Each shortcut picks a mode (macOS: the extra
-                        // shortcuts' own Lab).
                         #[cfg(target_os = "macos")]
                         Shortcut::Extra(index) if action == HotkeyAction::Start => {
                             crate::app_settings::extra_dictation_picked_mode(index)
@@ -1227,8 +1220,10 @@ pub fn listen(
                     // A kept clip still answers a print-only recording;
                     // `suspend_all` answers any reply whose recording is over.
                     let interrupted = was_recording.then(|| hotkeys.take_capture()).flatten();
-                    let (raw, print) =
-                        interrupted.map_or((false, None), |active| (active.raw, active.print));
+                    let (raw, print, transcription) = interrupted
+                        .map_or((false, None, None), |active| {
+                            (active.raw, active.print, active.transcription)
+                        });
                     hotkeys.suspend_all();
                     if was_recording {
                         // A recording shortcut keeps what it heard, copied
@@ -1251,6 +1246,7 @@ pub fn listen(
                             salvaged,
                             print,
                             raw,
+                            transcription,
                             &dictation_worker,
                             &input.device_name(),
                             &mut events,
@@ -1928,7 +1924,9 @@ mod tests {
             hotkeys.process(InputEvent::Flags(OPTION_KEY_MASK), at(1_000)),
             [(Shortcut::Dictation, HotkeyAction::Finish)]
         );
-        let (raw, _) = hotkeys.resolve_action(Shortcut::Dictation, HotkeyAction::Finish);
+        let raw = hotkeys
+            .resolve_action(Shortcut::Dictation, HotkeyAction::Finish)
+            .raw;
         assert!(!raw);
         assert!(!hotkeys.any_recording());
     }
@@ -1946,7 +1944,9 @@ mod tests {
             hotkeys.middle_mouse_press(),
             Some((Shortcut::Raw, HotkeyAction::Finish))
         );
-        let (raw, _) = hotkeys.resolve_action(Shortcut::Raw, HotkeyAction::Finish);
+        let raw = hotkeys
+            .resolve_action(Shortcut::Raw, HotkeyAction::Finish)
+            .raw;
         assert!(raw, "the capture keeps Dictate without processing's output");
         assert!(!hotkeys.any_recording());
     }

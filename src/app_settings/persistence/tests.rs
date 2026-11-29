@@ -1327,3 +1327,33 @@ fn a_model_switch_swap_saves_both_selections() {
     assert_eq!(reloaded.transcription, saved.transcription);
     assert_eq!(reloaded.model_switch_other, saved.model_switch_other);
 }
+
+#[test]
+fn second_dictation_transcription_persists_and_respects_its_lab() {
+    use crate::app_settings::KeyboardModelChoice;
+    let file = SettingsFile::new(b"{}");
+    let base = AppSettings::load_from(&file.path).unwrap();
+    let mut candidate = base.clone();
+    candidate.second_dictation_transcription = Some(KeyboardModelChoice {
+        model: TranscriptionModelId::WhisperLargeV3Turbo,
+        language: "pl".into(),
+    });
+    assert_eq!(candidate.second_dictation_selection(), None);
+
+    candidate.labs.second_dictation_shortcut = true;
+    let saved = base
+        .update_at(&candidate, &file.path, Policy::default())
+        .unwrap();
+    let reloaded = AppSettings::load_from(&file.path).unwrap();
+    assert_eq!(
+        reloaded.second_dictation_transcription,
+        saved.second_dictation_transcription
+    );
+    assert_eq!(
+        reloaded.second_dictation_selection(),
+        Some(TranscriptionSelection {
+            model: TranscriptionModelId::WhisperLargeV3Turbo,
+            language: "pl".into(),
+        })
+    );
+}
