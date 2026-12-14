@@ -51,6 +51,7 @@ pub(super) struct Entry {
     pub(super) recommendation: Option<Recommendation>,
     pub(super) supports: bool,
     pub(super) state: State,
+    pub(super) used_by_second_shortcut: bool,
 }
 
 impl Entry {
@@ -67,11 +68,23 @@ pub(super) fn entries(ui: &Ui, language: &str, models: &[PickerModel]) -> Vec<En
     let details = picker::benchmark_details_on(ui);
     models
         .iter()
-        .map(|(def, recommendation)| Entry {
-            recommendation: picker::shown_recommendation(*recommendation, def, language, details),
-            supports: def.supports_language(language),
-            state: state(ui, def, language),
-            def: def.clone(),
+        .map(|(def, recommendation)| {
+            let entry_state = state(ui, def, language);
+            let used_by_second_shortcut =
+                !matches!(entry_state, State::InUse | State::Preparing { .. })
+                    && picker::second_shortcut_uses_model(ui, def);
+            Entry {
+                recommendation: picker::shown_recommendation(
+                    *recommendation,
+                    def,
+                    language,
+                    details,
+                ),
+                supports: def.supports_language(language),
+                state: entry_state,
+                used_by_second_shortcut,
+                def: def.clone(),
+            }
         })
         .collect()
 }
@@ -282,14 +295,22 @@ pub(super) fn tnum(style: TextStyle) -> TextStyle {
 }
 
 pub(super) fn in_use(p: Paint) -> El {
+    active_status_badge(p, "in-use", tr("In use"))
+}
+
+pub(super) fn second_shortcut_in_use(p: Paint) -> El {
+    active_status_badge(p, "second-in-use", tr("Second shortcut"))
+}
+
+fn active_status_badge(p: Paint, key: &str, label: &str) -> El {
     row()
-        .key("in-use")
+        .key(key.to_owned())
         .h(28.0)
         .gap(8.0)
         .center_y()
         .child(status_dot(p.accent()))
         .child(
-            text(tr("In use"))
+            text(label.to_owned())
                 .key("label")
                 .font(p.k.ty.ui_medium)
                 .color(p.text()),

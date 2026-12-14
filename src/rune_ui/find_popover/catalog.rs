@@ -50,22 +50,20 @@ pub(super) fn entries(ui: &Ui) -> Vec<Entry> {
                 tr("Discards the recording"),
             );
         }
-        if Feature::SecondDictationShortcut.on(&ui.settings) {
-            add(
-                g,
-                "second-dictation-shortcut",
-                None,
-                tr("Second dictation shortcut"),
-                tr("Dictates like the shortcut above"),
-            );
-            add(
-                g,
-                "second-dictation-transcription",
-                false,
-                tr("Second shortcut model"),
-                tr("The model and language the second shortcut transcribes with"),
-            );
-        }
+        add(
+            g,
+            "second-dictation-shortcut",
+            Some(tr("Second shortcut")),
+            tr("Second dictation shortcut"),
+            tr("Dictates like the shortcut above"),
+        );
+        add(
+            g,
+            "second-dictation-transcription",
+            Some(tr("Second shortcut")),
+            tr("Second shortcut model"),
+            tr("The model and language the second shortcut transcribes with"),
+        );
         if Feature::ModelSwitchShortcut.on(&ui.settings) {
             add(
                 g,

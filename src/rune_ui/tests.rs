@@ -4872,3 +4872,45 @@ fn fluid_speech_pros_details_list_only_the_fleurs_rows_its_card_publishes() {
     );
     assert!(rt.find("published-toggle").is_some());
 }
+
+#[test]
+fn picker_shows_second_shortcut_model_as_active_without_delete_button() {
+    let settings = AppSettings {
+        transcription: TranscriptionSelection {
+            model: TranscriptionModelId::ParakeetUnifiedEnglish,
+            language: "en".into(),
+        },
+        second_dictation_transcription: Some(crate::app_settings::KeyboardModelChoice {
+            model: TranscriptionModelId::ParakeetV3,
+            language: "pl".into(),
+        }),
+        ..AppSettings::default()
+    };
+    let mut state = Ui::with(settings, Service::Fixture(Vec::new()));
+    state.picker.installed = Some(vec![
+        TranscriptionModelId::ParakeetUnifiedEnglish,
+        TranscriptionModelId::ParakeetV3,
+        TranscriptionModelId::ParakeetV2,
+    ]);
+    super::picker::open(&mut state);
+    super::picker::show(&mut state, super::picker::View::All);
+    let rt = runtime_for(state, false, GOLDEN_SIZE);
+
+    assert!(
+        rt.find("model-parakeet_unified_en/actions/in-use")
+            .is_some()
+    );
+    assert!(rt.find("model-parakeet_v3/actions/second-in-use").is_some());
+    assert!(rt.find("model-parakeet_v3/actions/choose-model").is_some());
+    assert!(rt.find("model-parakeet_v3/actions/delete-model").is_none());
+    assert!(rt.find("model-parakeet_v2/actions/delete-model").is_some());
+}
+
+#[test]
+fn second_shortcut_lives_in_its_own_general_section() {
+    let rt = runtime("mac-settings", true, TALL_SIZE);
+    assert!(rt.find("basics/second-dictation-shortcut").is_none());
+    assert!(rt.find("second-shortcut").is_some());
+    assert!(rt.find("second-dictation-shortcut").is_some());
+    assert!(rt.find("second-dictation-transcription").is_some());
+}

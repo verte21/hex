@@ -329,11 +329,11 @@ pub struct AppSettings {
     /// steps on the text already typed in the focused field and replaces it.
     /// Unbound by default and ignored while its Labs toggle is off.
     pub typed_text_hotkey: Option<HotkeyBinding>,
-    /// Labs › Second dictation shortcut: another shortcut that dictates
+    /// General › Advanced › Second shortcut: another shortcut that dictates
     /// like `dictation_hotkey`, optionally with `second_dictation_transcription`.
-    /// Unbound by default and ignored while its Labs toggle is off.
+    /// Unbound by default.
     pub second_dictation_hotkey: Option<HotkeyBinding>,
-    /// Labs › Second dictation shortcut: optional model and language used
+    /// General › Advanced › Second shortcut: optional model and language used
     /// when `second_dictation_hotkey` starts a dictation. `None` uses
     /// `transcription`.
     pub second_dictation_transcription: Option<KeyboardModelChoice>,
@@ -1196,15 +1196,7 @@ impl AppSettings {
             .then_some(&self.cancel_hotkey)
     }
 
-    /// Labs › Second dictation shortcut's binding while it takes effect:
-    /// its toggle on, bound, sharing no key with another active shortcut,
-    /// and, on Linux and Windows, naming a key (both register a key). On
-    /// macOS a shortcut without a key can still run. Otherwise Hex matches,
-    /// suppresses, registers, and checks nothing for it.
     pub fn active_second_dictation_hotkey(&self) -> Option<&HotkeyBinding> {
-        if !self.labs.second_dictation_shortcut {
-            return None;
-        }
         self.second_dictation_hotkey
             .as_ref()
             .filter(|binding| cfg!(target_os = "macos") || binding.key.is_some())
@@ -1212,9 +1204,6 @@ impl AppSettings {
     }
 
     pub fn second_dictation_selection(&self) -> Option<TranscriptionSelection> {
-        if !self.labs.second_dictation_shortcut {
-            return None;
-        }
         let choice = self.second_dictation_transcription.as_ref()?;
         Some(TranscriptionSelection {
             model: choice.model,
@@ -1910,7 +1899,7 @@ mod tests {
     /// another shortcut, and the other shortcuts' checks count it. Linux and
     /// Windows register a key, so a shortcut without one never runs there.
     #[test]
-    fn the_second_dictation_shortcut_needs_its_lab_and_its_own_keys() {
+    fn the_second_dictation_shortcut_runs_when_bound_and_reserves_its_keys() {
         let function = HotkeyBinding {
             modifiers: HotkeyModifiers {
                 function: true,
@@ -1922,11 +1911,6 @@ mod tests {
             second_dictation_hotkey: Some(function.clone()),
             ..AppSettings::default()
         };
-        assert!(!settings.labs.second_dictation_shortcut);
-        assert_eq!(settings.runtime_hotkeys().second_dictation, None);
-        assert!(!settings.hotkey_in_use(HotkeySlot::RawDictation, &function));
-
-        settings.labs.second_dictation_shortcut = true;
         let active = settings.runtime_hotkeys().second_dictation;
         if cfg!(target_os = "macos") {
             assert_eq!(active, Some(function.runtime()));

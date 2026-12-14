@@ -35,7 +35,6 @@ pub(super) fn row_key(lab: super::Lab) -> &'static str {
         Feature::CleanUpWithAppleIntelligence => "lab-clean-up",
         Feature::NeutralVoice => "lab-neutral-voice",
         Feature::PromptRewrite => "lab-prompt-rewrite",
-        Feature::SecondDictationShortcut => "lab-second-dictation-shortcut",
         Feature::MoreDictationShortcuts => "lab-more-dictation-shortcuts",
         Feature::TerminalPasteShortcut => "lab-terminal-paste-shortcut",
         Feature::SmartSpacing => "lab-smart-spacing",

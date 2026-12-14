@@ -137,7 +137,11 @@ fn live_typing_note() -> Option<&'static str> {
 
 /// The feature `name` names, if this OS has it and `reaches` admits it.
 /// Features that left Labs: `hex labs` still knows their names.
-const GRADUATED: [(&str, &str); 40] = [
+const GRADUATED: [(&str, &str); 41] = [
+    (
+        "second-dictation-shortcut",
+        "second-dictation-shortcut graduated: bind a second shortcut under General › Second shortcut, or hex settings set second_dictation_hotkey <keys>",
+    ),
     (
         "meetings",
         "meetings graduated: turn on Meetings in the Meetings pane, or hex settings set meetings.enabled true",

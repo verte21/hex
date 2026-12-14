@@ -1,7 +1,7 @@
 use super::*;
 use crate::app_settings::{
-    HotkeyBinding, HotkeyKey, HotkeyModifiers, LabsSettings, MeetingRetention, MeetingSettings,
-    MeetingSummaries, RecordingAudioBehavior,
+    HotkeyBinding, HotkeyKey, HotkeyModifiers, MeetingRetention, MeetingSettings, MeetingSummaries,
+    RecordingAudioBehavior,
 };
 use crate::dictation::vocabulary::VocabularyEntry;
 use crate::transcription::models::{TranscriptionModelId, TranscriptionSelection};
@@ -876,16 +876,11 @@ fn a_second_dictation_shortcut_on_the_dictation_chord_stays_saved() {
     let file = SettingsFile::new(
         &serde_json::to_vec(&AppSettings {
             second_dictation_hotkey: Some(shared.clone()),
-            labs: LabsSettings {
-                second_dictation_shortcut: true,
-                ..Default::default()
-            },
             ..AppSettings::default()
         })
         .unwrap(),
     );
     let base = AppSettings::load_from(&file.path).unwrap();
-    assert!(base.labs.second_dictation_shortcut);
     assert_eq!(base.second_dictation_hotkey, Some(shared.clone()));
     assert_eq!(base.active_second_dictation_hotkey(), None);
 
@@ -1329,18 +1324,17 @@ fn a_model_switch_swap_saves_both_selections() {
 }
 
 #[test]
-fn second_dictation_transcription_persists_and_respects_its_lab() {
+fn second_dictation_transcription_persists_and_resolves_selection() {
     use crate::app_settings::KeyboardModelChoice;
     let file = SettingsFile::new(b"{}");
     let base = AppSettings::load_from(&file.path).unwrap();
+    assert_eq!(base.second_dictation_selection(), None);
+
     let mut candidate = base.clone();
     candidate.second_dictation_transcription = Some(KeyboardModelChoice {
         model: TranscriptionModelId::WhisperLargeV3Turbo,
         language: "pl".into(),
     });
-    assert_eq!(candidate.second_dictation_selection(), None);
-
-    candidate.labs.second_dictation_shortcut = true;
     let saved = base
         .update_at(&candidate, &file.path, Policy::default())
         .unwrap();

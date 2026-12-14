@@ -943,8 +943,6 @@ fn rows(ui: &Ui) -> Vec<Row> {
         // joining key.
         rows.push(row(Feature::HoldThroughKeys, Some(&KEYBOARD)));
     }
-    // Another shortcut dictates exactly like the main one, on every OS (#627).
-    rows.push(row(Feature::SecondDictationShortcut, Some(&KEYBOARD)));
     // The saved cancel key discards a recording in every trigger mode, not
     // only in Tap (issue 3399).
     rows.push(row(Feature::CancelAnyMode, Some(&CIRCLE_X)));

@@ -17,6 +17,11 @@ pub(in crate::rune_ui) fn pane(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
         .child(basics(ui, p, layer))
         .child(crate::rune_ui::agent_card::section(ui, p));
     for (key, title, rows) in [
+        (
+            "second-shortcut",
+            tr("Second shortcut"),
+            second_shortcut(ui, p, layer),
+        ),
         ("audio", tr("Audio"), audio(ui, p, layer)),
         ("more-dictation", tr("Dictation"), dictation(ui, p, layer)),
         ("output", tr("Pasting"), pasting(ui, p)),

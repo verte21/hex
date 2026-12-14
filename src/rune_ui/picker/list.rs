@@ -26,7 +26,8 @@ pub(super) fn body(ui: &Ui, p: Paint, entries: &[Entry], language: &str) -> El {
     {
         body = body.child(found.pb(16.0));
     }
-    let Groups { leading, others } = groups(entries, picker::list_first(ui));
+    let (pinned_primary, pinned_second) = picker::list_pinned(ui);
+    let Groups { leading, others } = groups(entries, pinned_primary, pinned_second);
 
     let mut first = true;
     for (key, models) in &leading {
@@ -42,8 +43,10 @@ pub(super) fn body(ui: &Ui, p: Paint, entries: &[Entry], language: &str) -> El {
         first = false;
     }
     if !others.is_empty() {
-        // A model on its way stays in sight.
-        let open = ui.picker.others_open || others.iter().any(|entry| entry.preparing());
+        let open = ui.picker.others_open
+            || others
+                .iter()
+                .any(|entry| entry.preparing() || entry.used_by_second_shortcut);
         body = body.child(fold(p, others.len(), language, open, first));
         if open {
             body = body.child(group(ui, p, "others", "", true, &others));
@@ -62,15 +65,18 @@ struct Groups<'a> {
     others: Vec<&'a Entry>,
 }
 
-/// Sorts `entries` into their groups. The model in use (`first`)
-/// leads its group, and an imported one puts your model files first.
-fn groups(entries: &[Entry], first: Option<TranscriptionModelId>) -> Groups<'_> {
+fn groups(
+    entries: &[Entry],
+    first: Option<TranscriptionModelId>,
+    second: Option<TranscriptionModelId>,
+) -> Groups<'_> {
     let speaking = lead(
         entries
             .iter()
             .filter(|entry| entry.supports && !entry.def.id.is_custom())
             .collect(),
         first,
+        second,
     );
     let imported = lead(
         entries
@@ -78,6 +84,7 @@ fn groups(entries: &[Entry], first: Option<TranscriptionModelId>) -> Groups<'_> 
             .filter(|entry| entry.def.id.is_custom())
             .collect(),
         first,
+        second,
     );
     let others = lead(
         entries
@@ -85,6 +92,7 @@ fn groups(entries: &[Entry], first: Option<TranscriptionModelId>) -> Groups<'_> 
             .filter(|entry| !entry.supports && !entry.def.id.is_custom())
             .collect(),
         first,
+        second,
     );
     let imported_first = first.is_some_and(|id| imported.iter().any(|entry| entry.def.id == id));
     let leading = if imported_first {
@@ -95,11 +103,20 @@ fn groups(entries: &[Entry], first: Option<TranscriptionModelId>) -> Groups<'_> 
     Groups { leading, others }
 }
 
-/// `models` with `first` moved to the top, when it is among them.
-fn lead(mut models: Vec<&Entry>, first: Option<TranscriptionModelId>) -> Vec<&Entry> {
-    if let Some(index) = first.and_then(|id| models.iter().position(|entry| entry.def.id == id)) {
-        let pinned = models.remove(index);
-        models.insert(0, pinned);
+fn lead(
+    mut models: Vec<&Entry>,
+    first: Option<TranscriptionModelId>,
+    second: Option<TranscriptionModelId>,
+) -> Vec<&Entry> {
+    let mut insert_at = 0;
+    for pinned_id in [first, second].into_iter().flatten() {
+        if let Some(index) = models.iter().position(|entry| entry.def.id == pinned_id)
+            && index >= insert_at
+        {
+            let pinned = models.remove(index);
+            models.insert(insert_at, pinned);
+            insert_at += 1;
+        }
     }
     models
 }
@@ -276,13 +293,22 @@ fn model_row(ui: &Ui, p: Paint, entry: &Entry) -> El {
         .view
         .as_ref()
         .and_then(|view| view.transcription.preparing);
-    let free = preparing.is_none() && ui.settings.transcription.model != def.id;
+    let second_shortcut_model = ui
+        .settings
+        .second_dictation_selection()
+        .map(|selection| selection.model);
+    let free = preparing.is_none()
+        && ui.settings.transcription.model != def.id
+        && second_shortcut_model != Some(def.id);
     if def.id.is_custom() && !entry.in_use() && !entry.preparing() {
         for action in crate::rune_ui::model_import::actions(ui, p, def, free) {
             actions = actions.child(action);
         }
     } else if let Some(delete) = delete_button(ui, p, entry, free) {
         actions = actions.child(delete);
+    }
+    if entry.used_by_second_shortcut {
+        actions = actions.child(facts::second_shortcut_in_use(p));
     }
     actions = actions.child(match &entry.state {
         State::InUse => facts::in_use(p),
@@ -364,6 +390,7 @@ mod tests {
                 def,
                 recommendation,
                 state: State::NotDownloaded,
+                used_by_second_shortcut: false,
             })
             .collect()
     }
@@ -375,17 +402,22 @@ mod tests {
     #[test]
     fn the_model_in_use_leads_its_group_only_when_pinned() {
         let entries = entries("en");
-        let unpinned = groups(&entries, None);
+        let unpinned = groups(&entries, None, None);
         assert_eq!(unpinned.leading[0].0, SPEAKING);
         let speaking = ids(&unpinned.leading[0].1);
-        assert!(speaking.len() > 1);
+        assert!(speaking.len() > 2);
         let last = *speaking.last().unwrap();
-        let pinned = groups(&entries, Some(last));
+        let pinned = groups(&entries, Some(last), None);
         assert_eq!(pinned.leading[0].0, SPEAKING);
         let mut expected = vec![last];
         expected.extend_from_slice(&speaking[..speaking.len() - 1]);
         assert_eq!(ids(&pinned.leading[0].1), expected);
         assert_eq!(ids(&pinned.others), ids(&unpinned.others));
         assert_eq!(ids(&pinned.leading[1].1), ids(&unpinned.leading[1].1));
+
+        let second_last = speaking[speaking.len() - 2];
+        let pinned_both = groups(&entries, Some(last), Some(second_last));
+        assert_eq!(pinned_both.leading[0].1[0].def.id, last);
+        assert_eq!(pinned_both.leading[0].1[1].def.id, second_last);
     }
 }

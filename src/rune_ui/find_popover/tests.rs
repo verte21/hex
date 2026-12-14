@@ -113,11 +113,12 @@ fn recorder_and_modal_keep_their_keys() {
 fn an_unavailable_shortcut_is_not_a_setting_hit() {
     let rt = runtime("mac-settings");
     let second = Link::Setting(Pane::General, "second-dictation-shortcut");
-    assert!(!entries(&rt.state).iter().any(|e| e.link == second));
-    // People can still find the lab that offers it, without enabling it.
+    assert!(entries(&rt.state).iter().any(|e| e.link == second));
+    let model_switch = Link::Setting(Pane::General, "model-switch-shortcut");
+    assert!(!entries(&rt.state).iter().any(|e| e.link == model_switch));
     assert!(entries(&rt.state).iter().any(|e| e.link
         == Link::Lab(labs::Lab::Feature(
-            crate::labs::Feature::SecondDictationShortcut
+            crate::labs::Feature::ModelSwitchShortcut
         ))));
 }
 

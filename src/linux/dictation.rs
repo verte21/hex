@@ -1925,7 +1925,7 @@ mod tests {
     }
 
     #[test]
-    fn second_dictation_is_registered_only_while_its_lab_is_on() {
+    fn second_dictation_is_registered_when_bound_with_a_key() {
         use crate::app_settings::{HotkeyBinding, HotkeyKey, HotkeyModifiers};
         let binding = HotkeyBinding {
             modifiers: HotkeyModifiers::default(),
@@ -1935,19 +1935,11 @@ mod tests {
             second_dictation_hotkey: Some(binding.clone()),
             ..AppSettings::default()
         };
-        let (_, options) = shortcuts(&settings);
-        assert!(
-            options.second_dictation.is_none(),
-            "the lab off registers nothing"
-        );
-
-        settings.labs.second_dictation_shortcut = true;
         assert_eq!(
             shortcuts(&settings).1.second_dictation,
             Some(LinuxHotkey::from(&binding))
         );
 
-        // A shortcut without a key never runs on Linux.
         settings.second_dictation_hotkey = Some(HotkeyBinding {
             modifiers: HotkeyModifiers {
                 control: Some(crate::app_settings::ModifierSide::Either),

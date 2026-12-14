@@ -112,6 +112,7 @@ pub(super) struct Picker {
     pub(super) details: super::model_details::DetailsState,
     /// The installed model in use when the picker opened, listed first; fixed until the picker closes.
     in_use_first: Option<TranscriptionModelId>,
+    second_shortcut_in_use_pinned: Option<TranscriptionModelId>,
 }
 
 impl Picker {
@@ -142,6 +143,16 @@ impl Picker {
             .is_ok_and(|model| self.ready(&model, &settings.transcription.language))
     }
 
+    pub(super) fn second_shortcut_installed(
+        &self,
+        settings: &AppSettings,
+    ) -> Option<TranscriptionModelId> {
+        let selection = settings.second_dictation_selection()?;
+        let model = transcription_models::validate(&selection).ok()?;
+        self.installed(&model, model.language_for(&selection.language))
+            .then_some(selection.model)
+    }
+
     fn clear_deletion(&mut self) {
         self.deletion = None;
         self.deletion_error = None;
@@ -163,6 +174,10 @@ pub(super) fn open(ui: &mut Ui) {
         .picker
         .selected_installed(&ui.settings)
         .then_some(ui.settings.transcription.model);
+    ui.picker.second_shortcut_in_use_pinned = ui
+        .picker
+        .second_shortcut_installed(&ui.settings)
+        .filter(|id| Some(*id) != ui.picker.in_use_first);
 }
 
 /// Opens the picker directly on `language`'s comparison columns.
@@ -263,16 +278,32 @@ fn bytes_label(bytes: u64) -> String {
     }
 }
 
+pub(super) fn second_shortcut_uses_model(ui: &Ui, model: &ModelDefinition) -> bool {
+    ui.settings
+        .second_dictation_selection()
+        .is_some_and(|selection| {
+            let ready = ui
+                .picker
+                .ready(model, model.language_for(&selection.language));
+            transcription_selection_is_active(&selection, model, ready)
+                && (!model.id.is_custom() || model.available())
+        })
+}
+
 /// The model the comparison shows first: the one in use when the picker
 /// opened.
 fn pinned(ui: &Ui) -> Option<TranscriptionModelId> {
     ui.picker.in_use_first
 }
 
-/// The model the full list leads with: [`pinned`], unless Labs › Sort and
-/// filter models sorts by size or name, which keep their exact order.
-fn list_first(ui: &Ui) -> Option<TranscriptionModelId> {
-    pinned(ui).filter(|_| !sort_filter_on(ui) || ui.picker.sort == Sort::Recommended)
+/// The models the full list leads with: [`pinned`] and any second-shortcut
+/// model in use when opened, unless Labs › Sort and filter models sorts by
+/// size or name, which keep their exact order.
+pub(super) fn list_pinned(ui: &Ui) -> (Option<TranscriptionModelId>, Option<TranscriptionModelId>) {
+    if sort_filter_on(ui) && ui.picker.sort != Sort::Recommended {
+        return (None, None);
+    }
+    (pinned(ui), ui.picker.second_shortcut_in_use_pinned)
 }
 
 /// Whether Labs › Model test details is on.
@@ -390,18 +421,33 @@ fn shown_models(ui: &Ui, language: &str) -> Vec<PickerModel> {
     models
 }
 
-/// The model the language toggle hides that still matters: the one being
-/// prepared (true), else the active one (false).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HiddenModelState {
+    Preparing,
+    Active,
+    SecondShortcutActive,
+}
+
 fn hidden_model(
     shown: &[PickerModel],
     preparing: Option<TranscriptionModelId>,
     active: Option<TranscriptionModelId>,
-) -> Option<(TranscriptionModelId, bool)> {
+    second_shortcut_active: Option<TranscriptionModelId>,
+) -> Option<(TranscriptionModelId, HiddenModelState)> {
     let hidden = |id: &TranscriptionModelId| shown.iter().all(|(model, _)| model.id != *id);
     preparing
         .filter(|id| hidden(id))
-        .map(|id| (id, true))
-        .or_else(|| active.filter(|id| hidden(id)).map(|id| (id, false)))
+        .map(|id| (id, HiddenModelState::Preparing))
+        .or_else(|| {
+            active
+                .filter(|id| hidden(id))
+                .map(|id| (id, HiddenModelState::Active))
+        })
+        .or_else(|| {
+            second_shortcut_active
+                .filter(|id| hidden(id))
+                .map(|id| (id, HiddenModelState::SecondShortcutActive))
+        })
 }
 
 pub(super) fn close(ui: &mut Ui) {
@@ -414,6 +460,7 @@ pub(super) fn on_close(ui: &mut Ui) {
     }
     ui.picker.language = None;
     ui.picker.in_use_first = None;
+    ui.picker.second_shortcut_in_use_pinned = None;
     ui.picker.clear_deletion();
 }
 
@@ -512,6 +559,15 @@ pub(super) fn fallback_note(ui: &Ui) -> Option<String> {
 }
 
 pub(super) fn delete(ui: &mut Ui, id: TranscriptionModelId) {
+    if ui.settings.transcription.model == id
+        || ui
+            .settings
+            .second_dictation_selection()
+            .is_some_and(|selection| selection.model == id)
+    {
+        ui.picker.clear_deletion();
+        return;
+    }
     ui.picker.deletion_error = None;
     if ui.picker.deletion != Some(id) {
         ui.picker.deletion = Some(id);
@@ -882,12 +938,19 @@ fn hidden_note(ui: &Ui, p: Paint, shown: &[PickerModel], language: &str) -> Opti
             .installed(&selected, selected.language_for(language)),
     )
     .then_some(selected.id);
-    let (id, is_preparing) = hidden_model(shown, preparing, active)?;
+    let second_shortcut_active = ui
+        .settings
+        .second_dictation_selection()
+        .map(|selection| transcription_models::definition(selection.model))
+        .filter(|model| second_shortcut_uses_model(ui, model))
+        .map(|model| model.id);
+    let (id, hidden_state) = hidden_model(shown, preparing, active, second_shortcut_active)?;
     let model = transcription_models::definition(id);
-    let state = if is_preparing {
-        preparation(ui, &model)?.0
-    } else {
-        tr("Active").to_owned()
+    let is_preparing = hidden_state == HiddenModelState::Preparing;
+    let state = match hidden_state {
+        HiddenModelState::Preparing => preparation(ui, &model)?.0,
+        HiddenModelState::Active => tr("Active").to_owned(),
+        HiddenModelState::SecondShortcutActive => tr("Second shortcut").to_owned(),
     };
     let names = [("model", model.name.as_ref()), ("state", state.as_str())];
     let copy = if downloaded_filter(ui) && !is_downloaded(ui, &model, language) {
@@ -1047,15 +1110,22 @@ mod tests {
         let visible = shown[0].0.id;
         assert!(!ids(&shown).contains(&hidden));
         assert_eq!(
-            hidden_model(&shown, Some(hidden), Some(visible)),
-            Some((hidden, true))
+            hidden_model(&shown, Some(hidden), Some(visible), None),
+            Some((hidden, HiddenModelState::Preparing))
         );
         assert_eq!(
-            hidden_model(&shown, None, Some(hidden)),
-            Some((hidden, false))
+            hidden_model(&shown, None, Some(hidden), None),
+            Some((hidden, HiddenModelState::Active))
         );
-        assert_eq!(hidden_model(&shown, Some(visible), Some(visible)), None);
-        assert_eq!(hidden_model(&shown, None, None), None);
+        assert_eq!(
+            hidden_model(&shown, None, Some(visible), Some(hidden)),
+            Some((hidden, HiddenModelState::SecondShortcutActive))
+        );
+        assert_eq!(
+            hidden_model(&shown, Some(visible), Some(visible), Some(visible)),
+            None
+        );
+        assert_eq!(hidden_model(&shown, None, None, None), None);
     }
 
     #[test]
@@ -1129,21 +1199,58 @@ mod tests {
         let saved = ui.settings.transcription.model;
         open(&mut ui);
         assert_eq!(pinned(&ui), Some(saved));
-        assert_eq!(list_first(&ui), Some(saved));
+        assert_eq!(list_pinned(&ui), (Some(saved), None));
         // Another model becomes the saved one while it is open: no change.
         ui.settings.transcription.model = TranscriptionModelId::WhisperLargeV3Turbo;
         assert_eq!(pinned(&ui), Some(saved));
         // By size and by name keep their exact order.
         ui.settings.labs.picker_sort_filter = true;
         ui.picker.sort = Sort::Size;
-        assert_eq!(list_first(&ui), None);
+        assert_eq!(list_pinned(&ui), (None, None));
         assert_eq!(pinned(&ui), Some(saved));
         ui.picker.sort = Sort::Name;
-        assert_eq!(list_first(&ui), None);
+        assert_eq!(list_pinned(&ui), (None, None));
         ui.picker.sort = Sort::Recommended;
-        assert_eq!(list_first(&ui), Some(saved));
+        assert_eq!(list_pinned(&ui), (Some(saved), None));
         close(&mut ui);
         assert_eq!(pinned(&ui), None);
+    }
+
+    #[test]
+    fn second_shortcut_model_is_marked_active_pinned_and_protected_from_deletion() {
+        let settings = AppSettings {
+            transcription: TranscriptionSelection {
+                model: TranscriptionModelId::ParakeetUnifiedEnglish,
+                language: "en".into(),
+            },
+            second_dictation_transcription: Some(crate::app_settings::KeyboardModelChoice {
+                model: TranscriptionModelId::ParakeetV3,
+                language: "pl".into(),
+            }),
+            ..AppSettings::default()
+        };
+        let second_def = transcription_models::definition(TranscriptionModelId::ParakeetV3);
+        let mut ui = Ui::with(settings, super::super::Service::Fixture(Vec::new()));
+        ui.picker.installed = Some(vec![TranscriptionModelId::ParakeetUnifiedEnglish]);
+        assert!(!second_shortcut_uses_model(&ui, &second_def));
+
+        ui.picker.installed = Some(vec![
+            TranscriptionModelId::ParakeetUnifiedEnglish,
+            TranscriptionModelId::ParakeetV3,
+        ]);
+        assert!(second_shortcut_uses_model(&ui, &second_def));
+
+        open(&mut ui);
+        assert_eq!(
+            list_pinned(&ui),
+            (
+                Some(TranscriptionModelId::ParakeetUnifiedEnglish),
+                Some(TranscriptionModelId::ParakeetV3),
+            )
+        );
+
+        delete(&mut ui, TranscriptionModelId::ParakeetV3);
+        assert_eq!(ui.picker.deletion, None);
     }
 
     #[test]
@@ -1188,8 +1295,8 @@ mod tests {
         // A model being downloaded is named while the switch hides it.
         let cohere = TranscriptionModelId::CohereTranscribe;
         assert_eq!(
-            hidden_model(&shown, Some(cohere), None),
-            Some((cohere, true))
+            hidden_model(&shown, Some(cohere), None, None),
+            Some((cohere, HiddenModelState::Preparing))
         );
         close(&mut ui);
         open(&mut ui);

@@ -3008,14 +3008,14 @@ fn labs_lists_every_toggle_off_by_default() {
         ("lab-cursor-context", settings.labs.cursor_context),
         ("lab-return-to-app", settings.labs.return_to_app),
         ("lab-speakers-only", settings.labs.speakers_only),
-        (
-            "lab-second-dictation-shortcut",
-            settings.labs.second_dictation_shortcut,
-        ),
     ] {
         assert!(rt.find(row).is_some(), "Labs lacks {row}");
         assert!(!on, "{row} is on");
     }
+    assert!(
+        rt.find("lab-second-dictation-shortcut").is_none(),
+        "Second dictation shortcut graduated"
+    );
     assert!(rt.find("lab-terminal-paste").is_none(), "Windows only");
 
     tap_lab(&mut rt, "lab-live-text");
@@ -3042,19 +3042,18 @@ fn labs_lists_every_toggle_off_by_default() {
     );
     assert!(rt.find("lab-cursor-context").is_none(), "macOS only");
     assert!(
-        rt.find("lab-second-dictation-shortcut").is_some(),
-        "the second dictation shortcut runs on Windows too"
+        rt.find("lab-second-dictation-shortcut").is_none(),
+        "Second dictation shortcut graduated"
     );
     tap_lab(&mut rt, "lab-terminal-paste");
     assert!(rt.state.settings.paste_with_shift);
     assert!(rt.find("lab-meetings").is_none(), "Meetings graduated");
 
-    // Linux lists the second dictation shortcut as well.
     let mut rt = runtime("linux-labs", true, (980.0, 2000.0));
     unfold_labs(&mut rt);
     assert!(
-        rt.find("lab-second-dictation-shortcut").is_some(),
-        "the second dictation shortcut runs on Linux too"
+        rt.find("lab-second-dictation-shortcut").is_none(),
+        "Second dictation shortcut graduated"
     );
     assert!(
         rt.find("lab-screen-vocabulary").is_none(),

@@ -266,19 +266,6 @@
       "title": "Rewrite as a prompt"
     },
     {
-      "added": "2026-10-31",
-      "group": "shortcuts",
-      "groupTitle": "Shortcuts",
-      "id": "second-dictation-shortcut",
-      "oses": [
-        "macos",
-        "windows",
-        "linux"
-      ],
-      "summary": "Another shortcut that dictates like the main one, such as a key on an external keyboard",
-      "title": "Second dictation shortcut"
-    },
-    {
       "added": "2026-11-08",
       "group": "shortcuts",
       "groupTitle": "Shortcuts",

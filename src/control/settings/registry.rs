@@ -193,14 +193,13 @@ pub(super) const KEYS: &[Key] = &[
     optional(
         "second_dictation_hotkey",
         Kind::Shortcut(HotkeySlot::SecondDictation),
-        "Labs: another shortcut that dictates like dictation_hotkey, such as a key on an \
-         external keyboard (with labs.second_dictation_shortcut; Linux and Windows need a key); \
-         none (the default) turns it off",
+        "Another shortcut that dictates like dictation_hotkey, such as a key on an \
+         external keyboard (Linux and Windows need a key); none (the default) turns it off",
     ),
     optional(
         "second_dictation_transcription",
         Kind::Json,
-        "Labs: optional model and language for second_dictation_hotkey, as \
+        "Optional model and language for second_dictation_hotkey, as \
          {\"model\": ..., \"language\": ...}; none (the default) uses the active dictation model",
     ),
     optional(
@@ -593,11 +592,6 @@ pub(super) const KEYS: &[Key] = &[
         "labs.skip_short_rewrites",
         Kind::Bool,
         "Labs: paste dictations shorter than a mode's word cutoff without the OpenCode rewrite; set the cutoff for each mode in Modes",
-    ),
-    key(
-        "labs.second_dictation_shortcut",
-        Kind::Bool,
-        "Labs: second_dictation_hotkey dictates like the dictation shortcut",
     ),
     key(
         "labs.model_switch_shortcut",

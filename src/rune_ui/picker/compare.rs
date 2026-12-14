@@ -19,6 +19,7 @@ const PAD: f32 = 24.0;
 const HEAD: f32 = 124.0;
 const ROW: f32 = 40.0;
 const ACTION: f32 = 48.0;
+const ACTION_WITH_SECOND_STATUS: f32 = 80.0;
 const COLUMNS: usize = 3;
 
 /// The columns: the first three models that speak the language, with the
@@ -174,6 +175,11 @@ fn cell(p: Paint, key: &str, height: f32, content: El) -> El {
 pub(super) fn body(ui: &Ui, p: Paint, entries: &[Entry], language: &str) -> El {
     let c = &p.k.c;
     let shown = columns(entries, picker::pinned(ui));
+    let action_height = if shown.iter().any(|entry| entry.used_by_second_shortcut) {
+        ACTION_WITH_SECOND_STATUS
+    } else {
+        ACTION
+    };
     let measures = measures(ui, &shown, language);
     let width = (WIDTH - 2.0 * p.hair - 2.0 * PAD - LABEL) / shown.len().max(COLUMNS) as f32;
 
@@ -189,7 +195,7 @@ pub(super) fn body(ui: &Ui, p: Paint, entries: &[Entry], language: &str) -> El {
                 .color(p.muted()),
         ));
     }
-    labels = labels.child(cell(p, "action", ACTION, el()));
+    labels = labels.child(cell(p, "action", action_height, el()));
 
     // The one main action: the recommended model, unless it is in use.
     let primary = shown.iter().position(|entry| {
@@ -243,7 +249,7 @@ pub(super) fn body(ui: &Ui, p: Paint, entries: &[Entry], language: &str) -> El {
             .w(width)
             .radius(p.k.radius.lg)
             .child(head);
-        if entry.in_use() {
+        if entry.in_use() || entry.used_by_second_shortcut {
             column = column.fill(c.layer_01);
         }
         for measure in &measures {
@@ -266,12 +272,18 @@ pub(super) fn body(ui: &Ui, p: Paint, entries: &[Entry], language: &str) -> El {
             _ if entry.def.available() => facts::choose_button(p, entry, primary == Some(index)),
             _ => el(),
         };
-        column = column.child(cell(
-            p,
-            "action",
-            ACTION,
-            row().key("slot").w_full().px(16.0).child(action),
-        ));
+        let slot = if entry.used_by_second_shortcut {
+            col()
+                .key("slot")
+                .w_full()
+                .px(16.0)
+                .gap(4.0)
+                .child(facts::second_shortcut_in_use(p))
+                .child(action)
+        } else {
+            row().key("slot").w_full().px(16.0).child(action)
+        };
+        column = column.child(cell(p, "action", action_height, slot));
         table = table.child(column);
     }
 
@@ -341,6 +353,7 @@ mod tests {
                 def,
                 recommendation,
                 state: State::NotDownloaded,
+                used_by_second_shortcut: false,
             })
             .collect()
     }

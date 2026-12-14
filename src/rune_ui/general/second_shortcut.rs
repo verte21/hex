@@ -1,5 +1,5 @@
-//! Labs › Second dictation shortcut in General: the key, and the optional
-//! speech model and language it transcribes with.
+//! General › Advanced › Second shortcut: the key, and the optional speech
+//! model and language it transcribes with.
 
 use super::*;
 

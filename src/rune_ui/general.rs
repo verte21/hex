@@ -82,11 +82,6 @@ fn basics(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
             let (_, cancel) = page::cancel_rows(ui, p);
             rows.extend(cancel);
         }
-        // Labs › Second dictation shortcut: another key that dictates like
-        // the one above, optionally with its own model and language.
-        if crate::labs::Feature::SecondDictationShortcut.on(&ui.settings) {
-            rows.extend(second_shortcut::rows(ui, p, layer));
-        }
         // Labs › Model switch shortcut: one key that swaps dictation to the
         // other speech model and language, and back.
         if crate::labs::Feature::ModelSwitchShortcut.on(&ui.settings) {
@@ -720,6 +715,13 @@ fn launch_at_login_rows(ui: &Ui, p: Paint) -> Vec<CardRow> {
         rows.push(note("launch-at-login-error", error, p.danger()).into());
     }
     rows
+}
+
+pub(super) fn second_shortcut(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Vec<CardRow> {
+    if !ui.records_shortcuts() {
+        return Vec::new();
+    }
+    second_shortcut::rows(ui, p, layer)
 }
 
 /// Vocabulary and per-language recognition.

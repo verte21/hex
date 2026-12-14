@@ -102,10 +102,9 @@ impl HotkeySlot {
             // Linux and Windows register a key, so a keyless binding never
             // runs there and takes no key from another shortcut.
             reserved_against: |s, _| {
-                s.labs.second_dictation_shortcut
-                    && s.second_dictation_hotkey
-                        .as_ref()
-                        .is_some_and(|b| cfg!(target_os = "macos") || b.key.is_some())
+                s.second_dictation_hotkey
+                    .as_ref()
+                    .is_some_and(|b| cfg!(target_os = "macos") || b.key.is_some())
             },
         },
         SlotDescriptor {

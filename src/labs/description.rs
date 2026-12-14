@@ -73,9 +73,6 @@ impl Feature {
             Self::ModelSwitchShortcut => {
                 "One shortcut that swaps dictation to another model and language (model_switch_other), and back"
             }
-            Self::SecondDictationShortcut => {
-                "Another shortcut that dictates like the main one (second_dictation_hotkey), such as a key on an external keyboard"
-            }
             Self::MoreDictationShortcuts => {
                 "Up to four more shortcuts that dictate like the main one, each with its own binding and activation mode (extra_dictation_hotkeys)"
             }
