@@ -42,6 +42,7 @@ pub struct LocalTranscriber {
     /// The GPU out-of-memory fallback it took mid-run, for the dictation
     /// engine to publish in Settings (#1984). Not saved.
     out_of_memory: Option<gpu_health::Failure>,
+    spare: Option<Box<Self>>,
 }
 
 /// 1.5 s of silence: what loading runs to warm a model and time it.
@@ -573,6 +574,7 @@ impl LocalTranscriber {
             warm_ms: 0,
             gpu_full: false,
             out_of_memory: None,
+            spare: None,
         };
         check_canceled(canceled)?;
         let started = Instant::now();
@@ -697,25 +699,17 @@ impl LocalTranscriber {
             &self.advertised_languages,
         )?;
         self.options.language = runtime_language;
+        self.session
+            .limit_auto_languages(&definition, &selection.language);
         self.selection = selection.clone();
         Ok(())
     }
 
     pub(crate) fn activate(&mut self, selection: &TranscriptionSelection) -> Result<()> {
-        if self.matches_selection(selection) {
-            return Ok(());
-        }
-        if self.selection.model == selection.model {
-            self.set_language(selection)?;
-            tracing::info!(
-                model = selection.model.as_str(),
-                language = %selection.language,
-                "switched local transcription language in place"
-            );
-            return Ok(());
-        }
-        *self = Self::load(selection)?;
-        Ok(())
+        let mut spare = self.spare.take();
+        let result = crate::transcription::activate_in_place(self, &mut spare, selection);
+        self.spare = spare;
+        result
     }
 
     /// The out-of-memory fallback this model took, for the dictation engine
@@ -947,6 +941,7 @@ impl LocalTranscriber {
             error = format!("{error:#}"),
             "the GPU failed while transcribing; reloading the model on the CPU"
         );
+        self.spare = None;
         let gpu = self.gpu.take();
         let mut cpu = Self::load_on(
             &self.selection,
@@ -1047,6 +1042,36 @@ impl LocalTranscriber {
             }
             result => result,
         }
+    }
+}
+
+impl crate::transcription::WarmableModel for LocalTranscriber {
+    fn matches_selection(&self, selection: &TranscriptionSelection) -> bool {
+        Self::matches_selection(self, selection)
+    }
+
+    fn try_switch_language_in_place(&mut self, selection: &TranscriptionSelection) -> Result<bool> {
+        if self.selection.model != selection.model {
+            return Ok(false);
+        }
+        self.set_language(selection)?;
+        Ok(true)
+    }
+
+    fn prewarm(&mut self) -> Result<()> {
+        Self::prewarm(self)
+    }
+
+    fn occupies_gpu(&self) -> bool {
+        self.gpu.is_some()
+    }
+
+    fn exhausted_gpu_memory(&self) -> bool {
+        self.gpu_full
+    }
+
+    fn load_selection(selection: &TranscriptionSelection) -> Result<Self> {
+        Self::load(selection)
     }
 }
 

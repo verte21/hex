@@ -1336,7 +1336,7 @@ impl Parakeet {
             ..Default::default()
         };
         if let (Some(selection), Some(definition)) = (selection, &definition) {
-            let runtime_language = crate::transcription::gguf_session::validate_gguf_artifact(
+            crate::transcription::gguf_session::validate_gguf_artifact(
                 model_path,
                 definition,
                 &architecture,
@@ -1344,20 +1344,12 @@ impl Parakeet {
                 selection,
                 capabilities.supports_language_detect,
             )?;
-            if let Some(runtime_language) = &runtime_language
-                && !capabilities.languages.is_empty()
-                && !capabilities
-                    .languages
-                    .iter()
-                    .any(|language| language == runtime_language)
-            {
-                return Err(eyre!(
-                    "{} does not advertise support for {}",
-                    definition.name,
-                    crate::transcription::models::language_name(&selection.language)
-                ));
-            }
-            options.language = runtime_language;
+            options.language = crate::transcription::gguf_session::validate_gguf_language(
+                definition,
+                selection,
+                capabilities.supports_language_detect,
+                &capabilities.languages,
+            )?;
         }
         let mut session = OfflineGgufSession::new(model)?;
         if let (Some(selection), Some(definition)) = (selection, &definition) {
@@ -1440,6 +1432,8 @@ impl Parakeet {
             &self.advertised_languages,
         )?;
         self.options.language = runtime_language;
+        self.session
+            .limit_auto_languages(&definition, &selection.language);
         self.selection = Some(selection.clone());
         Ok(())
     }

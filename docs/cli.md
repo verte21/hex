@@ -862,7 +862,9 @@ support this lab.
   captures started by `second_dictation_hotkey`, without changing the global
   `transcription` selection. When both shortcuts use the same GGUF model with
   different languages, Hex switches the language in place without reloading
-  weights. `none` uses the active dictation model.
+  weights; when they use different models, Hex keeps the previous model warm as
+  a spare unless a discrete GPU lacks memory for both. `none` uses the active
+  dictation model.
 - `model_switch_hotkey` (unbound by default; `none` clears it) swaps the
   dictation model and language with `model_switch_other`, and back. It acts
   only while `labs.model_switch_shortcut` is on

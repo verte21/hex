@@ -43,7 +43,7 @@ pub(crate) mod stream_tuning;
 pub(crate) mod subtitle_credits;
 pub(crate) mod transcript;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use color_eyre::eyre::Result;
 use serde::{Deserialize, Serialize};
 
@@ -51,12 +51,11 @@ use serde::{Deserialize, Serialize};
 use crate::apple_speech::AppleSpeech;
 #[cfg(target_os = "macos")]
 use crate::parakeet::Parakeet;
-#[cfg(not(target_os = "macos"))]
 use crate::transcription::models::TranscriptionModelId;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+use crate::transcription::models::TranscriptionSelection;
 #[cfg(target_os = "macos")]
-use crate::transcription::models::{
-    ModelRuntime, TranscriptionModelId, TranscriptionSelection, validate,
-};
+use crate::transcription::models::{ModelRuntime, validate};
 pub use crate::transcription::transcript::Heard;
 #[cfg(target_os = "macos")]
 pub use crate::transcription::transcript::{Transcript, TranscriptSegment};
@@ -82,6 +81,79 @@ pub struct SpeechBackend {
     pub crash_fallback: bool,
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) trait WarmableModel: Sized {
+    fn matches_selection(&self, selection: &TranscriptionSelection) -> bool;
+    fn try_switch_language_in_place(&mut self, selection: &TranscriptionSelection) -> Result<bool>;
+    fn prewarm(&mut self) -> Result<()>;
+    fn occupies_gpu(&self) -> bool {
+        false
+    }
+    fn exhausted_gpu_memory(&self) -> bool {
+        false
+    }
+    fn load_selection(selection: &TranscriptionSelection) -> Result<Self>;
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) fn activate_in_place<M: WarmableModel>(
+    active: &mut M,
+    spare: &mut Option<Box<M>>,
+    selection: &TranscriptionSelection,
+) -> Result<()> {
+    activate_in_place_with(active, spare, selection, M::load_selection)
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+fn activate_in_place_with<M: WarmableModel>(
+    active: &mut M,
+    spare: &mut Option<Box<M>>,
+    selection: &TranscriptionSelection,
+    mut load: impl FnMut(&TranscriptionSelection) -> Result<M>,
+) -> Result<()> {
+    if active.matches_selection(selection) {
+        return Ok(());
+    }
+    if active.try_switch_language_in_place(selection)? {
+        tracing::info!(
+            model = selection.model.as_str(),
+            language = %selection.language,
+            "switched transcription language in place"
+        );
+        return Ok(());
+    }
+    let spare_matches = match spare.as_deref_mut() {
+        Some(spare_model) if spare_model.matches_selection(selection) => true,
+        Some(spare_model) => spare_model.try_switch_language_in_place(selection)?,
+        None => false,
+    };
+    if spare_matches {
+        if let Some(spare_model) = spare.as_deref_mut() {
+            std::mem::swap(active, spare_model);
+        }
+        active.prewarm()?;
+        tracing::info!(
+            model = selection.model.as_str(),
+            language = %selection.language,
+            "switched to warm spare transcription model"
+        );
+        return Ok(());
+    }
+    *spare = None;
+    let active_occupied_gpu = active.occupies_gpu();
+    let candidate = load(selection)?;
+    if active_occupied_gpu && candidate.exhausted_gpu_memory() {
+        *active = candidate;
+        if let Ok(reloaded_on_gpu) = load(selection) {
+            *active = reloaded_on_gpu;
+        }
+        return Ok(());
+    }
+    let previous = std::mem::replace(active, candidate);
+    *spare = Some(Box::new(previous));
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
 pub enum Transcriber {
     Gguf(Box<Parakeet>),
@@ -92,7 +164,7 @@ pub enum Transcriber {
 #[derive(Default)]
 pub struct WarmTranscriber {
     active: Option<Transcriber>,
-    spare: Option<Transcriber>,
+    spare: Option<Box<Transcriber>>,
 }
 
 #[cfg(target_os = "macos")]
@@ -194,6 +266,31 @@ impl Transcriber {
             Self::Gguf(model) => model.timestamps(),
             Self::AppleSpeech(_) => crate::transcription::transcript::TimestampLevel::Segment,
         }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl WarmableModel for Transcriber {
+    fn matches_selection(&self, selection: &TranscriptionSelection) -> bool {
+        Self::matches_selection(self, selection)
+    }
+
+    fn try_switch_language_in_place(&mut self, selection: &TranscriptionSelection) -> Result<bool> {
+        match self {
+            Self::Gguf(model) if model.matches_model(selection.model) => {
+                model.set_language(selection)?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn prewarm(&mut self) -> Result<()> {
+        Self::prewarm(self)
+    }
+
+    fn load_selection(selection: &TranscriptionSelection) -> Result<Self> {
+        Self::load_selection(selection)
     }
 }
 
@@ -333,55 +430,267 @@ impl WarmTranscriber {
     }
 
     pub fn activate(&mut self, selection: &TranscriptionSelection) -> Result<&mut Transcriber> {
-        enum Ready {
-            Active,
-            Spare,
-            Load,
-        }
-        let ready = match &mut self.active {
-            Some(active) if active.matches_selection(selection) => Ready::Active,
-            Some(Transcriber::Gguf(model)) if model.matches_model(selection.model) => {
-                model.set_language(selection)?;
-                tracing::info!(
-                    model = selection.model.as_str(),
-                    language = %selection.language,
-                    "switched transcription language in place"
-                );
-                Ready::Active
-            }
-            _ => match &mut self.spare {
-                Some(spare) if spare.matches_selection(selection) => Ready::Spare,
-                Some(Transcriber::Gguf(model)) if model.matches_model(selection.model) => {
-                    model.set_language(selection)?;
-                    Ready::Spare
-                }
-                _ => Ready::Load,
-            },
-        };
-        match ready {
-            Ready::Active => {}
-            Ready::Spare => {
-                std::mem::swap(&mut self.active, &mut self.spare);
-                if let Some(active) = &mut self.active {
-                    active.prewarm()?;
-                }
-                tracing::info!(
-                    model = selection.model.as_str(),
-                    language = %selection.language,
-                    "switched to warm spare transcription model"
-                );
-            }
-            Ready::Load => {
-                let candidate = Transcriber::load_selection(selection)?;
-                if let Some(previous) = self.active.replace(candidate) {
-                    self.spare = Some(previous);
-                }
-            }
+        match &mut self.active {
+            Some(active) => activate_in_place(active, &mut self.spare, selection)?,
+            None => self.active = Some(Transcriber::load_selection(selection)?),
         }
         Ok(self
             .active
             .as_mut()
             .expect("activated transcriber must be available"))
+    }
+}
+
+#[cfg(all(
+    test,
+    any(target_os = "macos", target_os = "linux", target_os = "windows")
+))]
+mod warm_pair_tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use color_eyre::eyre::{Result, eyre};
+
+    use super::{WarmableModel, activate_in_place_with};
+    use crate::transcription::models::{TranscriptionModelId, TranscriptionSelection};
+
+    struct FakeModel {
+        selection: TranscriptionSelection,
+        supports_in_place_language_switch: bool,
+        on_gpu: bool,
+        gpu_full: bool,
+        prewarm_count: usize,
+        alive_counter: Rc<Cell<usize>>,
+    }
+
+    impl FakeModel {
+        fn new(
+            selection: TranscriptionSelection,
+            supports_in_place_language_switch: bool,
+            on_gpu: bool,
+            gpu_full: bool,
+            alive_counter: Rc<Cell<usize>>,
+        ) -> Self {
+            alive_counter.set(alive_counter.get() + 1);
+            Self {
+                selection,
+                supports_in_place_language_switch,
+                on_gpu,
+                gpu_full,
+                prewarm_count: 0,
+                alive_counter,
+            }
+        }
+    }
+
+    impl Drop for FakeModel {
+        fn drop(&mut self) {
+            self.alive_counter.set(self.alive_counter.get() - 1);
+        }
+    }
+
+    impl WarmableModel for FakeModel {
+        fn matches_selection(&self, selection: &TranscriptionSelection) -> bool {
+            &self.selection == selection
+        }
+
+        fn try_switch_language_in_place(
+            &mut self,
+            selection: &TranscriptionSelection,
+        ) -> Result<bool> {
+            if !self.supports_in_place_language_switch || self.selection.model != selection.model {
+                return Ok(false);
+            }
+            self.selection = selection.clone();
+            Ok(true)
+        }
+
+        fn prewarm(&mut self) -> Result<()> {
+            self.prewarm_count += 1;
+            Ok(())
+        }
+
+        fn occupies_gpu(&self) -> bool {
+            self.on_gpu
+        }
+
+        fn exhausted_gpu_memory(&self) -> bool {
+            self.gpu_full
+        }
+
+        fn load_selection(_selection: &TranscriptionSelection) -> Result<Self> {
+            Err(eyre!("test models use explicit loader closures"))
+        }
+    }
+
+    fn selection(model: TranscriptionModelId, language: &str) -> TranscriptionSelection {
+        TranscriptionSelection {
+            model,
+            language: language.into(),
+        }
+    }
+
+    #[test]
+    fn switches_language_in_place_without_loading_or_allocating_spare() {
+        let alive = Rc::new(Cell::new(0));
+        let mut active = FakeModel::new(
+            selection(TranscriptionModelId::WhisperLargeV3Turbo, "en"),
+            true,
+            true,
+            false,
+            alive.clone(),
+        );
+        let mut spare = None;
+
+        activate_in_place_with(
+            &mut active,
+            &mut spare,
+            &selection(TranscriptionModelId::WhisperLargeV3Turbo, "pl"),
+            |_| panic!("same GGUF model must switch language in place"),
+        )
+        .unwrap();
+
+        assert_eq!(active.selection.language, "pl");
+        assert!(spare.is_none());
+        assert_eq!(alive.get(), 1);
+    }
+
+    #[test]
+    fn swaps_between_active_and_warm_spare_and_prewarms_restored_model() {
+        let alive = Rc::new(Cell::new(0));
+        let english = selection(TranscriptionModelId::ParakeetUnifiedEnglish, "en");
+        let polish = selection(TranscriptionModelId::WhisperLargeV3Turbo, "pl");
+        let spanish = selection(TranscriptionModelId::WhisperLargeV3Turbo, "es");
+        let mut active = FakeModel::new(english.clone(), true, true, false, alive.clone());
+        let mut spare = None;
+        let mut loads = 0;
+
+        activate_in_place_with(&mut active, &mut spare, &polish, |requested| {
+            loads += 1;
+            Ok(FakeModel::new(
+                requested.clone(),
+                true,
+                true,
+                false,
+                alive.clone(),
+            ))
+        })
+        .unwrap();
+        assert_eq!(loads, 1);
+        assert_eq!(active.selection, polish);
+        assert_eq!(spare.as_ref().unwrap().selection, english);
+        assert_eq!(alive.get(), 2);
+
+        activate_in_place_with(&mut active, &mut spare, &english, |_| {
+            panic!("warm spare must swap without reloading")
+        })
+        .unwrap();
+        assert_eq!(active.selection, english);
+        assert_eq!(active.prewarm_count, 1);
+        assert_eq!(spare.as_ref().unwrap().selection, polish);
+
+        activate_in_place_with(&mut active, &mut spare, &spanish, |_| {
+            panic!("warm spare with matching model must update language in place")
+        })
+        .unwrap();
+        assert_eq!(active.selection, spanish);
+        assert_eq!(active.prewarm_count, 1);
+        assert_eq!(spare.as_ref().unwrap().selection, english);
+    }
+
+    #[test]
+    fn evicts_old_spare_before_loading_third_model_to_cap_peak_at_two_models() {
+        let alive = Rc::new(Cell::new(0));
+        let peak_alive = Rc::new(Cell::new(0));
+        let first = selection(TranscriptionModelId::ParakeetUnifiedEnglish, "en");
+        let second = selection(TranscriptionModelId::ParakeetV3, "pl");
+        let third = selection(TranscriptionModelId::WhisperLargeV3Turbo, "de");
+
+        let mut active = FakeModel::new(first, true, true, false, alive.clone());
+        let mut spare = Some(Box::new(FakeModel::new(
+            second.clone(),
+            true,
+            true,
+            false,
+            alive.clone(),
+        )));
+        assert_eq!(alive.get(), 2);
+
+        activate_in_place_with(&mut active, &mut spare, &third, |requested| {
+            let model = FakeModel::new(requested.clone(), true, true, false, alive.clone());
+            peak_alive.set(peak_alive.get().max(alive.get()));
+            Ok(model)
+        })
+        .unwrap();
+
+        assert_eq!(peak_alive.get(), 2);
+        assert_eq!(alive.get(), 2);
+        assert_eq!(active.selection, third);
+        assert_eq!(
+            spare.as_ref().unwrap().selection.model,
+            TranscriptionModelId::ParakeetUnifiedEnglish
+        );
+    }
+
+    #[test]
+    fn frees_occupied_gpu_and_reloads_single_model_when_gpu_memory_is_exhausted() {
+        let alive = Rc::new(Cell::new(0));
+        let gpu_models = Rc::new(Cell::new(0));
+        let first = selection(TranscriptionModelId::ParakeetUnifiedEnglish, "en");
+        let second = selection(TranscriptionModelId::ParakeetV3, "pl");
+
+        let mut active = FakeModel::new(first, true, true, false, alive.clone());
+        gpu_models.set(1);
+        let mut spare = None;
+        let mut attempts = 0;
+
+        activate_in_place_with(&mut active, &mut spare, &second, |requested| {
+            attempts += 1;
+            if attempts == 1 {
+                Ok(FakeModel::new(
+                    requested.clone(),
+                    true,
+                    false,
+                    true,
+                    alive.clone(),
+                ))
+            } else {
+                assert_eq!(alive.get(), 1);
+                Ok(FakeModel::new(
+                    requested.clone(),
+                    true,
+                    true,
+                    false,
+                    alive.clone(),
+                ))
+            }
+        })
+        .unwrap();
+
+        assert_eq!(attempts, 2);
+        assert!(active.on_gpu);
+        assert!(!active.gpu_full);
+        assert!(spare.is_none());
+        assert_eq!(alive.get(), 1);
+    }
+
+    #[test]
+    fn preserves_active_model_when_loading_new_selection_fails() {
+        let alive = Rc::new(Cell::new(0));
+        let english = selection(TranscriptionModelId::ParakeetUnifiedEnglish, "en");
+        let polish = selection(TranscriptionModelId::ParakeetV3, "pl");
+        let mut active = FakeModel::new(english.clone(), true, true, false, alive.clone());
+        let mut spare = None;
+
+        let error = activate_in_place_with(&mut active, &mut spare, &polish, |_| {
+            Err(eyre!("missing model"))
+        })
+        .unwrap_err();
+
+        assert!(error.to_string().contains("missing model"));
+        assert_eq!(active.selection, english);
+        assert!(spare.is_none());
+        assert_eq!(alive.get(), 1);
     }
 }
 
